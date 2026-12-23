@@ -2,13 +2,16 @@ namespace issuer
 
 const PORT: u16 = 4180
 const USAGE: str = "usage:
-  issuer APP                        open the page where licenses for APP are made
-  issuer APP --no-browser           the same, but only print its address
-  issuer APP export FILE NAMESPACE  write the source file that tells APP whose licenses to accept
-  issuer APP lock FROM TO           encrypt a program so that only a license opens it"
+  blood-license APP                        open the page where licenses for APP are made
+  blood-license APP --no-browser           the same, but only print its address
+  blood-license APP init                   make the keys for a new app, or check the ones it has
+  blood-license APP export FILE NAMESPACE  write the source file that tells APP whose licenses to accept
+  blood-license APP lock FROM TO           encrypt a program so that only a license opens it"
+
+const BACK_UP: str = "Back that folder up and never put it in Git: without it you can't make licenses for this app again, and anyone who has it can."
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
         try { run(std.os.args())? } catch {
             Refused { why } => failed(why)
             license.CryptoFailed { what } => failed("macOS failed at $what.")
@@ -26,15 +29,18 @@ priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
 fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio } fails { Refused, license.CryptoFailed, http.RouteConflict, std.sys.IoError } {
     let does = if args.len() > 1 { args[1].clone() } else { "" }
     let page_only = args.len() == 1 || (args.len() == 2 && does == "--no-browser")
+    let init = args.len() == 2 && does == "init"
     let writes = args.len() == 4 && (does == "export" || does == "lock")
-    if (!page_only && !writes) || !is_app_name(args[0]) {
+    if (!page_only && !init && !writes) || !is_app_name(args[0]) {
         std.sys.Stdio.eprintln(USAGE)
         return 2
     }
     let dir = folder(args[0])?
-    // Only the page makes keys, so a mistyped name can't make a release that nobody can use.
-    let office = if page_only { Office.open_or_make(dir, args[0])? } else { Office.open(dir, args[0])? }
-    if does == "export" {
+    // The others never make keys, so a mistyped name can't make a release that nobody can use.
+    let office = if page_only || init { Office.open_or_make(dir, args[0])? } else { Office.open(dir, args[0])? }
+    if init {
+        std.sys.Stdio.eprintln("The keys for ${office.product} are in ${office.dir}. $BACK_UP")
+    } else if does == "export" {
         office.export(args[2], args[3])?
     } else if does == "lock" {
         license.lock_program(args[2], args[3], license.public_half(secret(office.keys()?.content)))?
@@ -50,7 +56,7 @@ fn serve(office: Office, browser: bool) needs { license.Crypto, std.sys.Clock, s
     let token = license.encoded(random(32)?)
     let host = "127.0.0.1:$PORT"
     let address = "http://$host/?token=$token"
-    std.sys.Stdio.eprintln("Keys and licenses are kept in ${office.dir}. Back that folder up: without it you can't make licenses for ${office.product} again.\nOpen $address\nPress Control-C to stop.")
+    std.sys.Stdio.eprintln("Keys and licenses are kept in ${office.dir}. $BACK_UP\nOpen $address\nPress Control-C to stop.")
     if browser {
         // Everyone on this computer can see what a program is started with, so the address goes in a
         // file that only the user can read.

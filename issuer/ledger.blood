@@ -38,7 +38,7 @@ pub struct Office {
 pub fn Office.open(dir: str, product: str) -> Office needs { license.Crypto, std.sys.Fs } fails { Refused, license.CryptoFailed, std.sys.IoError } {
     let o = Office { dir: dir.clone(), product: product.clone() }
     if !std.sys.Fs.exists(o.path(KEYS_FILE))? {
-        fail Refused { why: "There are no keys for $product in $dir. If it is a new app, run the issuer with only its name first. If not, put them back from your backup." }
+        fail Refused { why: "There are no keys for $product in $dir. If it is a new app, run: blood-license '$product' init. If not, put them back from your backup." }
     }
     for path in [dir.clone(), o.path(KEYS_FILE)] {
         if std.sys.Fs.stat(path)?.mode % 64 != 0 { fail Refused { why: "Others on this computer may read $path. Run: chmod go= '$path'" } }
@@ -184,7 +184,7 @@ priv fn key_line(text: str) -> str {
 pub fn Office.trust_file(o: Office, namespace_name: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     let keys = o.keys()?
     let revoked = ["\"${e.license.id}\"" for e in o.ledger()?.entries if e.revoked]
-    let out = "/// Whose licenses this version accepts. Written by `issuer export`, so don't edit it by hand.\n"
+    let out = "/// Whose licenses this version accepts. Written by `blood-license APP export`, so don't edit it by hand.\n"
     out.push("/// Nothing in here is secret.\n")
     out.push("namespace $namespace_name\n\n")
     out.push("const LICENSE_KEY: str = \"${license.encoded(license.public_half(secret(keys.signing)))}\"\n")

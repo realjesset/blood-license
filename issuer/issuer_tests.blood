@@ -19,7 +19,7 @@ priv fn why(o: Office, name: str, mac: str, until: str) -> str needs { license.C
 }
 
 test "a license made here opens the programs locked here, on that Mac only" {
-    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("issuer")?
         defer std.r#test.TempDir.close(move dir)?
         let office = Office.open_or_make(dir.join("office")?, "Test")?
@@ -49,7 +49,7 @@ test "a license made here opens the programs locked here, on that Mac only" {
 }
 
 test "mistakes on the form are explained, and a revoked Mac gets nothing new" {
-    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("issuer")?
         defer std.r#test.TempDir.close(move dir)?
         let office = Office.open_or_make(dir.join("office")?, "Test")?
@@ -76,7 +76,7 @@ test "mistakes on the form are explained, and a revoked Mac gets nothing new" {
 }
 
 test "a release can't be built with the wrong keys, or without any" {
-    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("issuer")?
         defer std.r#test.TempDir.close(move dir)?
         assert !opens(dir.join("mistyped")?)
@@ -113,7 +113,7 @@ priv fn opens(dir: str) -> bool needs { license.Crypto, std.sys.Fs } {
 }
 
 test "the page needs its token and its own address, and shows names as text" {
-    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("issuer")?
         defer std.r#test.TempDir.close(move dir)?
         let office = Office.open_or_make(dir.join("office")?, "Test")?

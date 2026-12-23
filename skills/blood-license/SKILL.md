@@ -1,0 +1,108 @@
+---
+name: blood-license
+description: Add offline licenses to a Mac app written in Blood, so it only runs with a license made for that Mac, with an optional end date. Also covers making, renewing and revoking licenses and shipping encrypted programs. Use when the user wants license keys, activation, a paywall, trials or copy protection in a Blood app, or when a project depends on the `license` package.
+---
+
+# Add licenses to a Blood app
+
+Do all the steps yourself. Ask the user only what is marked **Ask**. The result: without a license the app shows this Mac's code and stops, and with one it runs as before.
+
+## 1. Look first
+
+- Find the `package.blood` with an `entry`. That package is the app. If several have one, the app is the one the user opens.
+- Find the app's name as its users know it, such as `CFBundleName` or the window's title. It names the keys, so use exactly the same name every time. **Ask** if you can't find one.
+- Stop and say so if the app isn't for macOS on Apple Silicon. Nothing else is supported yet.
+
+## 2. Install the seller's tool
+
+```sh
+curl -fsSLO https://github.com/realjesset/blood-license/raw/v0.1.0/tools/install.sh && sh install.sh && rm install.sh # x-release-please-version
+export PATH="$HOME/.local/bin:$HOME/.blood/bin:$PATH"
+```
+
+## 3. Make the keys
+
+```sh
+blood-license "APP NAME" init
+```
+
+It prints the folder that holds the secret keys. It never replaces keys that exist. **Never read, print, copy or commit that folder.**
+
+## 4. Add the package
+
+In the app's folder:
+
+```sh
+blood pkg add github:realjesset/blood-license@v0.1.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi # x-release-please-version
+blood pkg lock
+blood-license "APP NAME" export trust.blood NAMESPACE
+```
+
+`NAMESPACE` is the one that the app's entry file declares. Put `trust.blood` beside that file and commit it. It holds nothing secret.
+
+The app's `package.blood` also needs `ffi: Ffi {}` if it has no `ffi`, and `.Clock`, `.Env`, `.Fs`, `.Net`, `.Process` and `.Stdio` in `caps` if it lists `caps`, because it provides `std.sys.Host`.
+
+## 5. Ask for a license at the start
+
+Add this file as `licensed.blood` beside the entry file, with the app's namespace and name filled in:
+
+```blood
+namespace NAMESPACE
+
+/// This Mac's license. Its key and license are kept in the app's own data folder.
+fn license_desk() -> license.Desk needs { std.sys.Env } {
+    let home = std.sys.home_dir() ?? "."
+    license.Desk.new(std.path.join(home, "Library/Application Support/APP NAME"), license.Trust.new(LICENSE_KEY, REVOKED))
+}
+```
+
+If the app already has a data folder, use that instead.
+
+Then wrap `main`, keeping everything the app already provides:
+
+```blood
+provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
+    // what main did before
+} }
+```
+
+**A command-line app** checks before it does anything else. Add `--license TEXT` for entering one, in the way the app handles its other options:
+
+```blood
+/// Whether the app may run. `entered` is a license that the user just gave.
+fn is_licensed(entered: Option<str>) -> bool needs { license.Crypto, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { license.CryptoFailed, std.sys.IoError } {
+    let desk = license_desk()
+    let code = desk.mac_code()?
+    let state = if entered is .Some(text) { desk.install(text)? } else { desk.check() }
+    if state is .Valid(_) { return true }
+    std.sys.Stdio.eprintln("${state.message()}\nThis Mac's code: $code")
+    false
+}
+```
+
+**An app with a window** shows a license screen in place of its own view while `check` isn't `.Valid`. It needs `state.message()`, the Mac code with a button that copies it, a text field for the license, and a button that calls `desk.install(text)`. Follow how the app already does its fields, messages and slow work. Call `desk` where the app does its other file work, never while drawing.
+
+Rules for both:
+
+- Call `desk.mac_code()` before `check`. It makes this Mac's key the first time.
+- **Never stop work that is already running** because a license ended.
+- If a check in a running app says `.KeyUnusable` after `.Valid`, carry on. That can pass.
+- Only call `desk.new_mac_code()` when the user clicks something for it. It ends the license they have.
+- Don't change the app's exit codes or output when there is a license.
+
+## 6. Prove it
+
+Use a throwaway folder, so that the real keys and the user's own data stay as they are. Keep `trust.blood` out of it:
+
+1. `blood check`, `blood lint` and `blood test` pass as before.
+2. Build it. Run it without a license: it shows the code and doesn't start.
+3. Run it with `--license nonsense`: it says the license isn't complete.
+4. Tell the user to run `blood-license "APP NAME"`, paste the code on the page that opens, and enter the license they get. You can't do this for them without using their keys.
+
+## 7. Tell the user
+
+- What you changed, and what you saw in step 6.
+- To back up the folder from step 3. **If it is lost, they can't make licenses for this app again.**
+- To run `blood-license "APP NAME"` to make licenses, and `blood-license "APP NAME" export …` before each release, so that revoked licenses stop working in it.
+- That a license can't be revoked on a Mac before its last day unless the app is updated, so an end date is wise.
+- That someone with a license can still copy or change the app. If they need more, offer to [ship parts of it encrypted](https://github.com/realjesset/blood-license/blob/main/docs/add-to-your-app.md#4-lock-your-programs-optional).

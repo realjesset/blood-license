@@ -26,7 +26,7 @@ This writes your public key and the list of revoked licenses. Commit the file. R
 ## 3. Check the license
 
 ```blood
-provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
     let desk = license.Desk.new(data_dir, license.Trust.new(LICENSE_KEY, REVOKED))
     let code = desk.mac_code()?
     let state = desk.check()

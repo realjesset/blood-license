@@ -32,7 +32,7 @@ test "another Mac and a revoked license are refused" {
 }
 
 test "a license reads back however it was pasted, and not once it is changed" {
-    provide { Security } { provide { Crypto.Mac } {
+    provide { Security } { provide { Crypto.System } {
         let key = Crypto.new_key()?
         let other = Crypto.new_key()?
         assert key.len() == KEY_LEN
@@ -58,7 +58,7 @@ test "days are read and written" {
 }
 
 test "a Mac takes its own license, keeps it, and refuses one made for another Mac" {
-    provide { std.sys.Host, Security } { provide { Crypto.Mac } {
+    provide { std.sys.Host, Security } { provide { Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("license")?
         defer std.r#test.TempDir.close(move dir)?
         let signing = Crypto.new_key()?
@@ -86,7 +86,7 @@ test "a Mac takes its own license, keeps it, and refuses one made for another Ma
 }
 
 test "turning back the clock doesn't bring a license back, however the file is edited" {
-    provide { std.sys.Host, Security } { provide { Crypto.Mac } {
+    provide { std.sys.Host, Security } { provide { Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("license")?
         defer std.r#test.TempDir.close(move dir)?
         let signing = Crypto.new_key()?
@@ -125,7 +125,7 @@ test "turning back the clock doesn't bring a license back, however the file is e
 }
 
 test "a license without an end survives any clock" {
-    provide { std.sys.Host, Security } { provide { Crypto.Mac } {
+    provide { std.sys.Host, Security } { provide { Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("license")?
         defer std.r#test.TempDir.close(move dir)?
         let signing = Crypto.new_key()?
@@ -137,7 +137,7 @@ test "a license without an end survives any clock" {
 }
 
 test "a key that can't be used is kept until the user asks for a new one" {
-    provide { std.sys.Host, Security } { provide { Crypto.Mac } {
+    provide { std.sys.Host, Security } { provide { Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("license")?
         defer std.r#test.TempDir.close(move dir)?
         let signing = Crypto.new_key()?
@@ -173,7 +173,7 @@ priv fn stays_locked(d: Desk, app: str) -> bool needs { Crypto, std.sys.Clock, s
 }
 
 test "locked programs open with a license and only then" {
-    provide { std.sys.Host, Security } { provide { Crypto.Mac } {
+    provide { std.sys.Host, Security } { provide { Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("license")?
         defer std.r#test.TempDir.close(move dir)?
         let signing = Crypto.new_key()?

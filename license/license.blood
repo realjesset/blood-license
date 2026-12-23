@@ -37,6 +37,19 @@ pub enum State {
     Valid { license: License }
 }
 
+/// What to tell the user, and what to do about it. Show the Mac code with everything but `.Valid`.
+pub fn State.message(s: State) -> str {
+    match s {
+        .Missing => "This app needs a license for this Mac. Send the code to whoever you got the app from, and enter the license you get back."
+        .Unreadable => "That isn't a complete license. Copy all of it, from $PREFIX to the end."
+        .OtherMac => "That license is for another Mac. Send this Mac's code to get one that fits."
+        .Expired(day) => "The license ended after ${day_text(day)}. Ask for a new one."
+        .Revoked => "The license is no longer accepted. Contact whoever you got the app from."
+        .KeyUnusable => "This Mac's license key can't be used. Restart the Mac and try again. If that doesn't help, make a new code and ask for a new license."
+        .Valid(l) => if l.last_day is .Some(day) { "Licensed to ${l.name} until ${day_text(day)}." } else { "Licensed to ${l.name}." }
+    }
+}
+
 /// What a copy of the app trusts, and what it no longer does.
 pub struct Trust {
     /// The seller's public key.
@@ -44,7 +57,7 @@ pub struct Trust {
     pub revoked: Vec<str> = []
 }
 
-/// From the constants that `issuer export` wrote. A key that can't be read trusts nobody.
+/// From the constants that `blood-license APP export` wrote. A key that can't be read trusts nobody.
 pub fn Trust.new(key: str, revoked: [str]) -> Trust {
     Trust { key: decoded(key) ?? [], revoked: [id.clone() for id in revoked] }
 }

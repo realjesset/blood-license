@@ -1,7 +1,7 @@
 namespace example
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
         try { run(std.os.args())? } catch {
             license.CryptoFailed { what } => failed("macOS failed at $what.")
             std.sys.IoError { kind, path } => failed("${kind.message()}: $path")
@@ -16,19 +16,12 @@ fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env,
     // This makes the Mac's key the first time, so ask for it before anything else.
     let code = desk.mac_code()?
     let state = if args.is_empty() { desk.check() } else { desk.install(args[0])? }
-    match state {
-        .Valid(l) => {
-            std.sys.Stdio.eprintln("Licensed to ${l.name}. The app would start here.")
-            return 0
-        }
-        .Missing => std.sys.Stdio.eprintln("This Mac needs a license.")
-        .Unreadable => std.sys.Stdio.eprintln("That isn't a complete license.")
-        .OtherMac => std.sys.Stdio.eprintln("That license is for another Mac.")
-        .Expired(day) => std.sys.Stdio.eprintln("That license ended after ${license.day_text(day)}.")
-        .Revoked => std.sys.Stdio.eprintln("That license is no longer accepted.")
-        .KeyUnusable => std.sys.Stdio.eprintln("This Mac's key can't be used. Restart the Mac and try again.")
+    std.sys.Stdio.eprintln(state.message())
+    if state is .Valid(_) {
+        // The app starts here.
+        return 0
     }
-    std.sys.Stdio.eprintln("Send this code to get one: $code")
+    std.sys.Stdio.eprintln("This Mac's code: $code")
     1
 }
 
