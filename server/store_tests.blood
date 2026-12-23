@@ -112,7 +112,7 @@ test "licenses are found by what is known about them" {
         assert hit(shown_key(record(c)?.key), .None)? == [c.clone()]
         assert hit("' OR 1=1 --", .None)?.is_empty()
         for s in [(Standing.Active, a), (.EndsSoon, b), (.Ended, c), (.Suspended, d)] {
-            assert hit("", .Some(s.0))? == [s.1.clone()] && count(s.0)? == 1
+            assert hit("", .Some(s.0))? == [s.1.clone()] && count_standing(s.0)? == 1
             assert standing_of(record(s.1)?, NOW) == s.0
         }
         assert find("", "nothing", .None, 1)?.total == 0

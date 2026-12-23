@@ -1,0 +1,73 @@
+/// The apps that are sold, and what each app needs to accept its licenses.
+namespace server
+
+pub fn products_page(f: Frame, p: ProductsPage) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    page_start(mut b, f, "Products")
+    if p.rows.is_empty() {
+        b.raw("<div class=\"page-head\"><h1>Products</h1></div>")
+        empty(mut b, Empty { title: "No products yet", words: "A product is an app you sell. Create one, add its trust file to your app, and you can create licenses for it.", href: "/products/new", action: "New product" })
+        return page_end(move b)
+    }
+    b.raw("<div class=\"page-head\"><h1>Products</h1><a class=\"button primary\" href=\"/products/new\">New product</a></div>")
+    table_start(mut b, "Products", ["Product", "Licenses", "Created"])
+    for r in p.rows {
+        row_start(mut b)
+        link(mut b, address("/products/", r.id, ""), r.name)
+        cell(mut b, "Licenses")
+        b.raw(count(r.licenses))
+        cell(mut b, "Created")
+        b.text(r.created)
+    }
+    table_end(mut b)
+    page_end(move b)
+}
+
+pub fn new_product_page(f: Frame, p: NewProductPage) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    page_start(mut b, f, "New product")
+    heading_start(mut b, "/products", "Products", "New product")
+    b.raw(HEADING_END)
+    post_form(mut b, f, "/products", " class=\"panel form narrow\"")
+    b.raw("<div class=\"fields\">")
+    b.raw("<div class=\"field wide\"><label for=\"name\">Name</label><input id=\"name\" name=\"name\" required autocomplete=\"off\"")
+    set(mut b, "value", p.name)
+    described(mut b, "name", "The name of your app, as your customers know it.")
+    b.raw("</div><div class=\"form-end\"><button class=\"button primary\">Create product</button><a class=\"button quiet\" href=\"/products\">Cancel</a></div></form>")
+    page_end(move b)
+}
+
+pub fn product_page(f: Frame, p: ProductPage) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    page_start(mut b, f, p.name)
+    heading_start(mut b, "/products", "Products", p.name)
+    b.raw("<p class=\"meta\"><span>Created ")
+    b.text(p.created)
+    b.raw("</span>")
+    link(mut b, address("/licenses?product=", p.id, ""), plural(p.licenses, "license", "licenses"))
+    b.raw("</p>$HEADING_END<div class=\"stack\">")
+    trust_panel(mut b, p)
+    server_panel(mut b, p.server_address)
+    b.raw("</div>")
+    page_end(move b)
+}
+
+priv fn trust_panel(mut b: http.HtmlBuf, p: ProductPage) {
+    b.raw("<section class=\"panel\" aria-labelledby=\"trust-title\"><div class=\"panel-head\"><h2 id=\"trust-title\">Trust file</h2>")
+    copy_button(mut b, "trust-file", "Copy file", false)
+    b.raw("</div><div class=\"panel-body\"><p>Your app needs this file to tell which licenses are yours. Add it to the app’s source as <code>trust.blood</code>. Nothing in it is secret.</p><pre class=\"code\" id=\"trust-file\" tabindex=\"0\" aria-labelledby=\"trust-title\">")
+    b.text(p.trust_file)
+    b.raw("</pre><form class=\"inline-form\" method=\"get\"")
+    set(mut b, "action", address("/products/", p.id, "/trust.blood"))
+    b.raw(">")
+    input(mut b, Field { label: "Namespace", name: "namespace", value: "", attrs: " required autocomplete=\"off\" spellcheck=\"false\" autocapitalize=\"none\"", hint: "The namespace of your app’s code. The file is written for it." })
+    b.raw("<button class=\"button\">Download trust.blood</button></form></div></section>")
+}
+
+priv fn server_panel(mut b: http.HtmlBuf, server_address: str) {
+    b.raw("<section class=\"panel\" aria-labelledby=\"server-title\"><div class=\"panel-body key-row\"><div><h2 id=\"server-title\">Server address</h2><code class=\"value\" id=\"server-address\">")
+    b.text(server_address)
+    b.raw("</code><p class=\"hint\">Where your app reaches this server to activate a key and to check in.</p></div>")
+    copy_button(mut b, "server-address", "Copy address", false)
+    b.raw("</div></section>")
+}

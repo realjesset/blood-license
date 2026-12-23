@@ -106,7 +106,7 @@ fn cookie(config: Config, secret: str, seconds: u64) -> str {
 
 // --- Looking ---
 
-fn frame(section: Section, token: str, form: Vec<(str, str)>) -> Frame { Frame { form_token: token.clone(), section, notice: notice(value(form, "done")) } }
+fn framed(section: Section, token: str, form: Vec<(str, str)>) -> Frame { Frame { form_token: token.clone(), section, notice: notice(value(form, "done")) } }
 
 /// From a fixed list, so that a link can't put words on the page.
 fn notice(done: str) -> str {
@@ -127,21 +127,21 @@ fn get(config: Config, path: str, req: http.Request, form: Vec<(str, str)>, toke
     let page = std.num.clamp(std.num.parse_u64(value(form, "page")) ?? 1, 1, 1_000_000)
     let html = match path {
         "/" => return to("/licenses")
-        "/licenses" => licenses_page(frame(.Licenses, token, form), licenses_view(form, page)?)
-        "/licenses/new" => new_license_page(frame(.Licenses, token, form), NewLicensePage { products: choices()?, product: value(form, "product") })
-        "/licenses/{id}" => license_page(frame(.Licenses, token, form), license_view(record(id)?)?)
-        "/products" => products_page(frame(.Products, token, form), ProductsPage { rows: [ProductRow { id: p.id.clone(), name: p.name.clone(), licenses: count_licenses(p.id)?, created: day_of(p.created) } for p in products()?] })
-        "/products/new" => new_product_page(frame(.Products, token, form), NewProductPage {})
+        "/licenses" => licenses_page(framed(.Licenses, token, form), licenses_view(form, page)?)
+        "/licenses/new" => new_license_page(framed(.Licenses, token, form), NewLicensePage { products: choices()?, product: value(form, "product") })
+        "/licenses/{id}" => license_page(framed(.Licenses, token, form), license_view(record(id)?)?)
+        "/products" => products_page(framed(.Products, token, form), ProductsPage { rows: [ProductRow { id: p.id.clone(), name: p.name.clone(), licenses: count_licenses(p.id)?, created: day_of(p.created) } for p in products()?] })
+        "/products/new" => new_product_page(framed(.Products, token, form), NewProductPage {})
         "/products/{id}" => {
             let p = product(id)?
-            product_page(frame(.Products, token, form), ProductPage { id: p.id.clone(), name: p.name.clone(), created: day_of(p.created), licenses: count_licenses(p.id)?, trust_file: trust_file(p, "app")?, server_address: config.address.clone() })
+            product_page(framed(.Products, token, form), ProductPage { id: p.id.clone(), name: p.name.clone(), created: day_of(p.created), licenses: count_licenses(p.id)?, trust_file: trust_file(p, "app")?, server_address: config.address.clone() })
         }
         "/products/{id}/trust.blood" => {
             let name = value(form, "namespace")
             return http.Response.ok(trust_file(product(id)?, if is_namespace(name) { name } else { "app" })?).with_header("content-disposition", "attachment; filename=\"trust.blood\"")
         }
-        "/activity" => activity_page(frame(.Activity, token, form), ActivityPage { events: [event_row(e) for e in events(.None, page)?], page, pages: pages(count_events()?) })
-        _ => settings_page(frame(.Settings, token, form), settings_view(config, "")?)
+        "/activity" => activity_page(framed(.Activity, token, form), ActivityPage { events: [event_row(e) for e in events_of(.None, page)?], page, pages: pages(count_events()?) })
+        _ => settings_page(framed(.Settings, token, form), settings_view(config, "")?)
     }
     http.Response.html(200, move html)
 }
@@ -174,7 +174,7 @@ fn licenses_view(form: Vec<(str, str)>, page: u64) -> LicensesPage needs { sql.D
     let only = value(form, "product")
     let standing: Option<Standing> = match value(form, "standing") {
         "active" => .Some(.Active)
-        "ends-soon" => .Some(.EndsSoon)
+        "ends_soon" => .Some(.EndsSoon)
         "ended" => .Some(.Ended)
         "suspended" => .Some(.Suspended)
         _ => .None
@@ -188,7 +188,7 @@ fn licenses_view(form: Vec<(str, str)>, page: u64) -> LicensesPage needs { sql.D
         for p in all { if p.id == r.product { name = p.name.clone() } }
         rows.push(LicenseRow { id: r.id.clone(), name: r.name.clone(), email: r.email.clone(), product: move name, standing: standing_of(r, now), devices: count_devices(.Some(r.id.clone()))?, max_devices: r.max_devices.to_u64(), last_day: last_day_text(r) })
     }
-    LicensesPage { products: move all, query: move query, product: move only, standing, rows: move rows, total: found.total, page, pages: pages(found.total), active: count(.Active)? + count(.EndsSoon)?, ends_soon: count(.EndsSoon)?, devices: count_devices(.None)? }
+    LicensesPage { products: move all, query: move query, product: move only, standing, rows: move rows, total: found.total, page, pages: pages(found.total), active: count_standing(.Active)? + count_standing(.EndsSoon)?, ends_soon: count_standing(.EndsSoon)?, devices: count_devices(.None)? }
 }
 
 fn last_day_text(r: Record) -> str { if r.last_day is .Some(day) { license.day_text(day) } else { "" } }
@@ -199,7 +199,7 @@ fn license_view(r: Record) -> LicensePage needs { sql.Db, std.sys.Clock } fails 
         name: r.name.clone(), email: r.email.clone(), max_devices: "${r.max_devices}", last_day: last_day_text(r)
         check_in_days: if r.check_in_days is .Some(n) { "$n" } else { "" }, features: r.features.clone(), note: r.note.clone()
         devices: [DeviceRow { mac: d.mac.clone(), label: d.label.clone(), activated: day_of(d.activated), last_seen: moment(d.last_seen), offline: d.offline } for d in devices(r.id)?]
-        events: [event_row(e) for e in events(.Some(r.id.clone()), 1)?]
+        events: [event_row(e) for e in events_of(.Some(r.id.clone()), 1)?]
     }
 }
 

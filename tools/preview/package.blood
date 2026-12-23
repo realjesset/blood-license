@@ -1,0 +1,10 @@
+/// Writes every page of the server with sample data to `build/preview`, for looking at.
+/// Start it with `tools/preview/run.sh`.
+Package {
+    name: "preview"
+    entry: "preview.main"
+    deps: [
+        Dep { name: "server", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

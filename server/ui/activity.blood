@@ -1,0 +1,17 @@
+/// Everything that happened to any license.
+namespace server
+
+pub fn activity_page(f: Frame, p: ActivityPage) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    page_start(mut b, f, "Activity")
+    b.raw("<div class=\"page-head\"><h1>Activity</h1></div>")
+    if p.events.is_empty() {
+        empty(mut b, Empty { title: "Nothing has happened yet", words: "When a license is created, activated on a Mac, renewed or suspended, it is written down here." })
+    } else {
+        b.raw("<div class=\"panel\">")
+        events(mut b, p.events, true)
+        b.raw("</div>")
+    }
+    pager(mut b, "/activity?", p.page, p.pages)
+    page_end(move b)
+}

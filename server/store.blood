@@ -307,7 +307,7 @@ fn filter(query: str, product_id: str, standing: Option<Standing>, now: i64) -> 
 }
 
 /// How many of these licenses there are.
-pub fn count(standing: Standing) -> u64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn count_standing(standing: Standing) -> u64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let f = filter("", "", .Some(standing), now_s())
     sql"SELECT count(*) FROM licenses $f".scalar<i64>()?.to_u64()
 }
@@ -321,7 +321,7 @@ pub fn count_licenses(product_id: str) -> u64 needs { sql.Db } fails { sql.Error
     sql"SELECT count(*) FROM licenses WHERE product = $product_id".scalar<i64>()?.to_u64()
 }
 
-pub fn events(id: Option<str>, page: u64) -> Vec<Event> needs { sql.Db } fails { sql.Error } {
+pub fn events_of(id: Option<str>, page: u64) -> Vec<Event> needs { sql.Db } fails { sql.Error } {
     let skip = ((std.num.max(page, 1) - 1) * PAGE).to_i64()
     let only = if id is .Some(l) { sql"WHERE e.license = $l" } else { sql"" }
     sql"SELECT e.at, e.license, e.text, l.name FROM events e LEFT JOIN licenses l ON l.id = e.license $only ORDER BY e.id DESC LIMIT ${PAGE.to_i64()} OFFSET $skip".query_as<Event>()?

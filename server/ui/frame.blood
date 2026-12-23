@@ -1,0 +1,59 @@
+/// What surrounds a page: the head, the bar at the top, and what is said once after a form.
+namespace server
+
+const BRAND: str = "Blood License"
+
+priv fn document_start(mut b: http.HtmlBuf, title: str) {
+    b.raw("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><meta name=\"theme-color\" content=\"#ffffff\" media=\"(prefers-color-scheme: light)\"><meta name=\"theme-color\" content=\"#1b1a17\" media=\"(prefers-color-scheme: dark)\"><meta name=\"robots\" content=\"noindex\"><title>")
+    b.text(title)
+    b.raw(" · $BRAND</title><link rel=\"icon\" href=\"/assets/icon.svg\" type=\"image/svg+xml\"><link rel=\"stylesheet\" href=\"/assets/app.css\"><script src=\"/assets/app.js\" defer></script></head>")
+}
+
+/// Opens a page behind the login, up to where its own content starts.
+priv fn page_start(mut b: http.HtmlBuf, f: Frame, title: str) {
+    document_start(mut b, title)
+    b.raw("<body><a class=\"skip\" href=\"#main\">Skip to content</a><header class=\"top\"><div class=\"wrap\"><a class=\"brand\" href=\"/licenses\"><img src=\"/assets/icon.svg\" alt=\"\" width=\"24\" height=\"24\"><span>$BRAND</span></a><nav class=\"nav\" aria-label=\"Sections\"><ul>")
+    nav_item(mut b, f.section == .Licenses, "/licenses", "Licenses")
+    nav_item(mut b, f.section == .Products, "/products", "Products")
+    nav_item(mut b, f.section == .Activity, "/activity", "Activity")
+    nav_item(mut b, f.section == .Settings, "/settings", "Settings")
+    b.raw("</ul></nav></div></header><main id=\"main\" class=\"wrap\">")
+    flash(mut b, "notice", "status", f.notice)
+    flash(mut b, "problem", "alert", f.problem)
+}
+
+priv fn nav_item(mut b: http.HtmlBuf, current: bool, href: str, label: str) {
+    let mark = if current { " aria-current=\"page\"" } else { "" }
+    b.raw("<li><a href=\"$href\"$mark>$label</a></li>")
+}
+
+priv fn page_end(move b: http.HtmlBuf) -> http.SafeHtml {
+    b.raw("</main></body></html>")
+    b.finish()
+}
+
+/// Opens a page without the bar: logging in, and the messages for 404, 403 and 500.
+priv fn card_start(mut b: http.HtmlBuf, title: str) {
+    document_start(mut b, title)
+    b.raw("<body class=\"plain\"><main class=\"card\"><p class=\"brand\"><img src=\"/assets/icon.svg\" alt=\"\" width=\"24\" height=\"24\"><span>$BRAND</span></p><h1>")
+    b.text(title)
+    b.raw("</h1>")
+}
+
+/// Says `words` in a colored bar, or nothing when there is nothing to say.
+priv fn flash(mut b: http.HtmlBuf, kind: str, role: str, words: str) {
+    if words.is_empty() { return }
+    b.raw("<p class=\"flash $kind\" role=\"$role\">")
+    b.text(words)
+    b.raw("</p>")
+}
+
+/// Opens the heading of a page that is reached from a list, with the way back above it. What
+/// follows is written under the title, until `HEADING_END`.
+priv fn heading_start(mut b: http.HtmlBuf, back: str, back_label: str, title: str) {
+    b.raw("<div class=\"page-head\"><div><nav class=\"crumbs\" aria-label=\"Breadcrumb\"><a href=\"$back\">$back_label</a></nav><h1>")
+    b.text(title)
+    b.raw("</h1>")
+}
+
+const HEADING_END: str = "</div></div>"

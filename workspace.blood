@@ -1,5 +1,5 @@
 Workspace {
-    members: ["license", "issuer", "online", "online/example", "example", "server"]
+    members: ["license", "issuer", "online", "online/example", "example", "server", "tools/preview"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
