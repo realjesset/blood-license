@@ -222,6 +222,7 @@ test "a key that can't be used is kept until the user asks for a new one" {
         std.sys.Fs.write_atomic(path, b"{")?
         std.sys.Fs.remove(desk.path(LICENSE_FILE))?
         assert desk.check() is .KeyUnusable
+        std.sys.Fs.write_atomic(desk.path(LICENSE_FILE), std.bytes.of_str(text))?
 
         assert desk.new_mac_code()? != code
         assert desk.check() is .OtherMac
