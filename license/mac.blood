@@ -16,7 +16,7 @@ shareable extern service Security {
     fn open(enclave: u32, key: [u8], sealed: [u8], mut out: [u8]) -> i64 = "blood_license_open"
 }
 
-pub layer Crypto.Mac: Crypto needs { Security } {
+pub layer Crypto.System: Crypto needs { Security } {
     fn new_key() -> Vec<u8> fails { CryptoFailed } {
         let out = std.bytes.Bytes.zeroed(ROOM)
         let n = Security.new_key(mut out.slice_mut(0, ROOM))

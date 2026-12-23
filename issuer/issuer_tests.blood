@@ -19,7 +19,7 @@ priv fn why(o: Office, name: str, mac: str, until: str) -> str needs { license.C
 }
 
 test "a license made here opens the programs locked here, on that Mac only" {
-    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("issuer")?
         defer std.r#test.TempDir.close(move dir)?
         let office = Office.open_or_make(dir.join("office")?, "Test")?
@@ -49,7 +49,7 @@ test "a license made here opens the programs locked here, on that Mac only" {
 }
 
 test "mistakes on the form are explained, and a revoked Mac gets nothing new" {
-    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("issuer")?
         defer std.r#test.TempDir.close(move dir)?
         let office = Office.open_or_make(dir.join("office")?, "Test")?
@@ -66,9 +66,10 @@ test "mistakes on the form are explained, and a revoked Mac gets nothing new" {
         let second = office.renew(first, license.day_text(today() + 10))?
         let ledger = office.ledger()?
         assert ledger.entries.len() == 2 && ledger.entries[1].license.last_day == .Some(today() + 10)
+        assert ledger.entries[1].license.serial > ledger.entries[0].license.serial
         office.set_revoked(second, true)?
         assert why(office, "B", mac, "").contains("revoked")
-        assert office.trust_file("app")?.contains("REVOKED: [str; 2] = [\"$first\", \"$second\"]")
+        assert office.trust_file("app")?.contains("REVOKED: [str; 1] = [\"$mac\"]")
         office.set_revoked(second, false)?
         assert why(office, "B", mac, "") == ""
         assert office.trust_file("app")?.contains("REVOKED: [str; 0] = []")
@@ -76,7 +77,7 @@ test "mistakes on the form are explained, and a revoked Mac gets nothing new" {
 }
 
 test "a release can't be built with the wrong keys, or without any" {
-    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("issuer")?
         defer std.r#test.TempDir.close(move dir)?
         assert !opens(dir.join("mistyped")?)
@@ -90,6 +91,20 @@ test "a release can't be built with the wrong keys, or without any" {
         right.export(file, "app")?
         assert (try { wrong.export(file, "app")?; false } catch { Refused { .. } => true, std.sys.IoError { .. } => false })
         assert std.sys.Fs.read_text(file)? == right.trust_file("app")?
+
+        // Nor can a slip of the keyboard write over something else, such as the keys.
+        let program = dir.join("tool")?
+        std.sys.Fs.write_atomic(program, b"program")?
+        let keys = std.sys.Fs.read_text(right.path(KEYS_FILE))?
+        assert (try { right.export(right.path(KEYS_FILE), "app")?; false } catch { Refused { .. } => true, std.sys.IoError { .. } => false })
+        assert (try { lock_program(file, program, right.path(KEYS_FILE))?; false } catch { Refused { .. } => true, std.sys.IoError { .. } | license.CryptoFailed { .. } => false })
+        assert std.sys.Fs.read_text(right.path(KEYS_FILE))? == keys
+        // What is locked with the file opens with the keys of that app.
+        let locked = dir.join("tool${license.LOCKED}")?
+        lock_program(file, program, locked)?
+        assert license.Crypto.open(secret(right.keys()?.content), std.sys.Fs.read(locked)?)? == b"program"
+        std.sys.Fs.write_atomic(file, std.bytes.of_str("const LICENSE_KEY: str = \"\"\n"))?
+        assert (try { lock_program(file, program, locked)?; false } catch { Refused { .. } => true, std.sys.IoError { .. } | license.CryptoFailed { .. } => false })
 
         // Forgetting who was revoked is just as bad.
         std.sys.Fs.remove(right.path(LEDGER_FILE))?
@@ -113,7 +128,7 @@ priv fn opens(dir: str) -> bool needs { license.Crypto, std.sys.Fs } {
 }
 
 test "the page needs its token and its own address, and shows names as text" {
-    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("issuer")?
         defer std.r#test.TempDir.close(move dir)?
         let office = Office.open_or_make(dir.join("office")?, "Test")?
