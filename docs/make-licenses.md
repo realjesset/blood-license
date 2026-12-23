@@ -1,8 +1,7 @@
 # Make, renew and revoke licenses
 
 ```sh
-blood build issuer.main -o build/issuer
-build/issuer "Your App"
+blood-license "Your App"
 ```
 
 This opens a page that only your own computer can reach. Stop it with Control-C when you're done. The address holds a new secret each time, so a bookmark won't work.

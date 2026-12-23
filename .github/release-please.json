@@ -5,7 +5,7 @@
       "include-component-in-tag": false,
       "bump-minor-pre-major": true,
       "initial-version": "0.1.0",
-      "extra-files": ["license/package.blood", "issuer/package.blood", "README.md", "docs/add-to-your-app.md"]
+      "extra-files": ["license/package.blood", "issuer/package.blood", "README.md", "docs/add-to-your-app.md", "skills/blood-license/SKILL.md", "tools/install.sh"]
     }
   }
 }

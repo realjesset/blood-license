@@ -18,7 +18,7 @@ blood pkg lock
 ## 2. Say whose licenses you accept
 
 ```sh
-issuer "Your App" export path/to/trust.blood your_namespace
+blood-license "Your App" export path/to/trust.blood your_namespace
 ```
 
 This writes your public key and the list of revoked licenses. Commit the file. Run the command again for each release, so that licenses you revoked stop working in it.
@@ -64,7 +64,7 @@ A check inside a program can be patched out. A program that is encrypted can't e
 When you build, after signing the program:
 
 ```sh
-issuer "Your App" lock build/worker "Your.app/Contents/Resources/worker.locked"
+blood-license "Your App" lock build/worker "Your.app/Contents/Resources/worker.locked"
 ```
 
 Put locked programs in `Resources`. `codesign` refuses files in `MacOS` that aren't programs.
@@ -88,6 +88,6 @@ Only one copy of the program may run at a time, so take a lock file first. The p
 
 ## Checklist for a release
 
-- [ ] `issuer … export` was run for this release
+- [ ] `blood-license … export` was run for this release
 - [ ] Programs were signed before they were locked
 - [ ] The app was started once on a Mac without a license, and once with one
