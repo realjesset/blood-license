@@ -81,10 +81,22 @@ mv "$work/two/license-key" "$work/two/license-key.next"
 server=http://127.0.0.1:9 says "Licensed to Smoke" app two
 [ -f "$work/two/license-key" ] || fail "the key of the installed license was lost"
 # A key of another license is left from before one was entered by hand. It isn't used any more.
-cp "$work/two/license-key" "$work/key.before"; printf 'AAAAA-BBBBB\nanother' > "$work/two/license-key"
+cp "$work/two/license-key" "$work/key.before"; printf 'another 1\nAAAAA-BBBBB' > "$work/two/license-key"
 says "wasn't activated" app two deactivate
 says "Licensed to Smoke" app two
-cp "$work/key.before" "$work/two/license-key"
+# Nor is one of an activation that was stopped before that, and its place is given back.
+mv "$work/key.before" "$work/two/license-key.next"; sed -i '' '1s/.*/another 1/' "$work/two/license-key.next"
+# Until the server knows, the key is kept.
+server=http://127.0.0.1:9 says "Licensed to Smoke" app two
+unset server
+[ -f "$work/two/license-key.next" ] || fail "a place was forgotten without giving it back"
+says "Licensed to Smoke" app two
+[ ! -f "$work/two/license-key.next" ] && [ ! -f "$work/two/license-key" ] || fail "an old key is still there"
+# A key that was copied over two lines stays whole.
+split=$(printf '%s\n%s' "$(echo "$key" | cut -c1-12)" "$(echo "$key" | cut -c13-)")
+says "Licensed to Smoke" app two activate "$split"
+says "needs a license" app two deactivate
+says "Licensed to Smoke" app two activate "$key"
 [ -z "$(find "$work/one" "$work/two" -name 'request*')" ] || fail "a request was left behind"
 [ "$(stat -f %Lp "$work/two/license-key")" = 600 ] || fail "others can read the license key"
 echo "e2e: ok"

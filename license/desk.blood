@@ -210,13 +210,14 @@ fn Desk.mac_file(d: Desk) -> Option<MacFile> needs { std.sys.Fs } fails { std.sy
     }
 }
 
-/// The number of the license in `text`, if the seller signed it, or empty.
-pub fn Desk.id_of(d: Desk, text: str) -> str needs { Crypto } { if read(text, d.trust.key) is .Some(l) { l.id } else { "" } }
+/// What tells the license in `text` from every other, also from a renewal of the same one. Empty if
+/// the seller didn't sign it.
+pub fn Desk.mark_of(d: Desk, text: str) -> str needs { Crypto } { if read(text, d.trust.key) is .Some(l) { "${l.id} ${l.serial}" } else { "" } }
 
-/// The number of the license that is kept here, whether or not it is valid, or empty.
-pub fn Desk.license_id(d: Desk) -> str needs { Crypto, std.sys.Fs } {
+/// The same for the license that is kept here, whether or not it is valid.
+pub fn Desk.mark(d: Desk) -> str needs { Crypto, std.sys.Fs } {
     let text = std.sys.Fs.read_text(d.path(LICENSE_FILE)) catch { std.sys.IoError { .. } | std.Malformed { .. } => return "" }
-    d.id_of(text)
+    d.mark_of(text)
 }
 
 /// Takes the license away, such as when the user moves it to another Mac.

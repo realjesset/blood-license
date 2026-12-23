@@ -44,7 +44,8 @@ pub fn activate(desk: license.Desk, server: Server, key: str, label: str) -> Out
     if desk.check() is .KeyUnusable { return .Answered(.KeyUnusable) }
     let turn = wait_for_turn(desk)?
     defer std.sys.Fs.close_quiet(move turn)
-    let _ = finish(desk, server, label)?
+    // Or the key of that one would be lost, and its place with it.
+    if finish(desk, server, label)? is .Some(.Unreachable) { return .Unreachable }
     ask(desk, server, key, label, false)?
 }
 
@@ -55,6 +56,7 @@ pub fn install(desk: license.Desk, text: str) -> license.State needs { license.C
     let turn = wait_for_turn(desk)?
     defer std.sys.Fs.close_quiet(move turn)
     let state = desk.install(text)?
+    // If the app is stopped here, the mark shows that the keys belong to another license.
     if state is .Valid(_) {
         for name in [NEW_KEY_FILE, KEY_FILE] { forget(desk, name)? }
     }
@@ -68,15 +70,13 @@ priv fn ask(desk: license.Desk, server: Server, key: str, label: str, check_in: 
     if status != 200 { return refusal(status, body) }
     let .Ok(yes) = (try std.json.decode<Yes>(body)) else { return .Unreachable }
     // Until the license is in place, the next check-in goes on from here.
-    write_private(desk, NEW_KEY_FILE, "${key.trim()}\n${desk.id_of(yes.license)}")?
+    write_private(desk, NEW_KEY_FILE, "${desk.mark_of(yes.license)}\n${key.trim()}")?
     let state = desk.install(yes.license)?
     if state is .Valid(_) {
         std.sys.Fs.rename(desk.file(NEW_KEY_FILE), desk.file(KEY_FILE))?
     } else {
-        // This app doesn't accept it, so it shouldn't take a place either. Until the server knows, the
-        // key is kept, and the next check-in tries again.
-        let in_use = if saved_key(desk, KEY_FILE) is .Some(k) { k.key == key.trim() } else { false }
-        if in_use || !(free_place(desk, server, key)? is .Unreachable) { forget(desk, NEW_KEY_FILE)? }
+        // This app doesn't accept it, so it shouldn't take a place either.
+        give_up(desk, server, key)?
     }
     .Answered(state)
 }
@@ -84,33 +84,49 @@ priv fn ask(desk: license.Desk, server: Server, key: str, label: str, check_in: 
 /// Ends an activation that the app was stopped in. `.None` if there is nothing to tell.
 priv fn finish(desk: license.Desk, server: Server, label: str) -> Option<Outcome> needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
     let .Some(new) = saved_key(desk, NEW_KEY_FILE) else { return .None }
-    if !new.license.is_empty() && new.license == desk.license_id() {
+    if !new.mark.is_empty() && new.mark == desk.mark() {
         // Its license is in place. Only the key was still missing.
         std.sys.Fs.rename(desk.file(NEW_KEY_FILE), desk.file(KEY_FILE))?
         return .None
     }
+    let before = saved_key(desk, KEY_FILE)
+    let installed = desk.mark()
+    if !installed.is_empty() && !(before is .Some(b) && b.mark == installed) {
+        // A license was entered by hand since. It stays, and the key isn't needed any more.
+        give_up(desk, server, new.key)?
+        return .None
+    }
     let outcome = ask(desk, server, new.key, label, true)?
     // Then the license from before goes on as it was.
-    if outcome is .Refused { .. } { forget(desk, NEW_KEY_FILE)? }
+    if outcome is .Refused { .. } { give_up(desk, server, new.key)? }
     .Some(move outcome)
 }
 
-/// A key, and the number of the license that came for it.
-struct Saved { key: str, license: str }
+/// Forgets a key that didn't lead to a license, once the server knows that this Mac doesn't use it.
+/// Until then it is kept, and the next check-in tries again.
+priv fn give_up(desk: license.Desk, server: Server, key: str) needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
+    let in_use = if saved_key(desk, KEY_FILE) is .Some(k) { k.key == key.trim() } else { false }
+    if in_use || !(free_place(desk, server, key)? is .Unreachable) { forget(desk, NEW_KEY_FILE)? }
+}
+
+/// A key, and the mark of the license that came for it.
+struct Saved { key: str, mark: str }
 
 priv fn saved_key(desk: license.Desk, name: str) -> Option<Saved> needs { std.sys.Fs } {
     let .Some(text) = saved(desk, name) else { return .None }
-    let lines = text.split("\n")
-    if lines.len() < 2 { return .None }
-    .Some(Saved { key: lines[0].clone(), license: lines[1].clone() })
+    // The mark is the first line. The key may have been pasted with a line break in it.
+    let mark = text.split("\n")[0].clone()
+    if mark.len() == text.len() { return .None }
+    let key = text[mark.len() + 1..text.len()].clone()
+    .Some(Saved { key: move key, mark: move mark })
 }
 
 /// The key of the license that is in use. One of another license is left from before a license was
 /// entered by hand, and must not bring that one back.
 priv fn key_in_use(desk: license.Desk) -> Option<str> needs { license.Crypto, std.sys.Fs } fails { std.sys.IoError } {
     let .Some(k) = saved_key(desk, KEY_FILE) else { return .None }
-    let installed = desk.license_id()
-    if !installed.is_empty() && installed != k.license {
+    let installed = desk.mark()
+    if !installed.is_empty() && installed != k.mark {
         forget(desk, KEY_FILE)?
         return .None
     }
