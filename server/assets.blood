@@ -1,0 +1,11 @@
+/// Made from the files in `assets/` by `tools/assets.sh`. Don't edit it by hand.
+namespace server
+
+const APP_CSS: str = r####"/* */
+"####
+
+const APP_JS: str = r####"/* */
+"####
+
+const ICON_SVG: str = r####"/* */
+"####

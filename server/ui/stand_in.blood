@@ -1,0 +1,14 @@
+namespace server
+pub fn licenses_page(f: Frame, p: LicensesPage) -> http.SafeHtml { stand_in("licenses_page ${f.form_token} ${f.problem} ${f.notice} ${p.total}") }
+pub fn new_license_page(f: Frame, p: NewLicensePage) -> http.SafeHtml { stand_in("new_license_page ${f.form_token} ${f.problem} ${f.notice} ${p.name}") }
+pub fn license_page(f: Frame, p: LicensePage) -> http.SafeHtml { stand_in("license_page ${f.form_token} ${f.problem} ${f.notice} ${p.key} ${p.offline_license} ${p.name}") }
+pub fn products_page(f: Frame, p: ProductsPage) -> http.SafeHtml { stand_in("products_page ${f.form_token} ${f.problem} ${f.notice} ") }
+pub fn new_product_page(f: Frame, p: NewProductPage) -> http.SafeHtml { stand_in("new_product_page ${f.form_token} ${f.problem} ${f.notice} ") }
+pub fn product_page(f: Frame, p: ProductPage) -> http.SafeHtml { stand_in("product_page ${f.form_token} ${f.problem} ${f.notice} ") }
+pub fn activity_page(f: Frame, p: ActivityPage) -> http.SafeHtml { stand_in("activity_page ${f.form_token} ${f.problem} ${f.notice} ") }
+pub fn settings_page(f: Frame, p: SettingsPage) -> http.SafeHtml { stand_in("settings_page ${f.form_token} ${f.problem} ${f.notice} ${p.new_token}") }
+pub fn login_page(p: LoginPage) -> http.SafeHtml { stand_in("login ${p.problem}") }
+pub fn message_page(title: str, text: str) -> http.SafeHtml { stand_in("$title $text") }
+fn stand_in(t: str) -> http.SafeHtml { let b = http.HtmlBuf.new()
+ b.text(t)
+ b.finish() }

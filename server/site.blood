@@ -1,0 +1,298 @@
+/// The web page, for a person with the password. `api.blood` has the addresses for programs.
+namespace server
+
+/// Where browsers and apps reach the server, without a slash at the end.
+pub struct Config { pub address: str, pub version: str }
+
+/// Every address, and whether it needs the password. The handler goes by the same text.
+const PAGES: [(http.Method, str); 30] = [
+    (.Get, "/health"), (.Get, "/assets/app.css"), (.Get, "/assets/app.js"), (.Get, "/assets/icon.svg")
+    (.Post, "/v1/activate"), (.Post, "/v1/deactivate"), (.Get, "/v1/licenses"), (.Post, "/v1/licenses")
+    (.Get, "/v1/licenses/{id}"), (.Post, "/v1/licenses/{id}/suspend"), (.Post, "/v1/licenses/{id}/allow")
+    (.Get, "/login"), (.Post, "/login"), (.Post, "/logout"), (.Post, "/logout-everywhere")
+    (.Get, "/"), (.Get, "/licenses"), (.Post, "/licenses"), (.Get, "/licenses/new"), (.Get, "/licenses/{id}"), (.Post, "/licenses/{id}")
+    (.Post, "/licenses/{id}/{action}"), (.Post, "/licenses/{id}/devices/remove")
+    (.Get, "/products"), (.Post, "/products"), (.Get, "/products/new"), (.Get, "/products/{id}"), (.Get, "/products/{id}/trust.blood")
+    (.Get, "/activity"), (.Get, "/settings")
+]
+const TOKEN_ROUTES: [str; 2] = ["/tokens", "/tokens/remove"]
+
+
+pub layer Site(config: Config): http.App needs { license.Crypto, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        for i in 0..PAGES.len() { b.add(PAGES[i].0, PAGES[i].1, i.to_u32())? }
+        for i in 0..TOKEN_ROUTES.len() { b.add(.Post, TOKEN_ROUTES[i], (PAGES.len() + i).to_u32())? }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(r) {
+            return guarded(if r.status == 404 { http.Response.html(404, message_page("Not found", "There is no page at this address.")) } else { move r })
+        }
+        let at = req.route_id().to_u64()
+        let path = if at < PAGES.len() { PAGES[at].1 } else { TOKEN_ROUTES[at - PAGES.len()] }
+        let is_api = path.starts_with("/v1/")
+        let answer = try {
+            if is_api { api(req, path)? } else { site(config, req, path)? }
+        } catch {
+            Denied { status, code, message } => if is_api { http.Response.error_json(status, code, message) } else { http.Response.html(status, message_page("That didn't work", message)) }
+            license.CryptoFailed { what } => broken(is_api, "cryptography failed at $what")
+            e => broken(is_api, std.text.show(e))
+        }
+        guarded(move answer)
+    }
+}
+
+/// The details are for the log. They could tell a stranger too much.
+fn broken(is_api: bool, why: str) -> http.Response needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("error: $why")
+    if is_api { http.Response.error_json(500, "server_error", "The server has a problem. Try again later.") } else { http.Response.html(500, message_page("The server has a problem", "Try again in a moment. If it stays, look at the server's log.")) }
+}
+
+fn guarded(move r: http.Response) -> http.Response {
+    let cache = r.header("cache-control") ?? "no-store"
+    r.with_header("content-security-policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        .with_header("referrer-policy", "same-origin")
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("x-frame-options", "DENY")
+        .with_header("cache-control", cache)
+}
+
+fn site(config: Config, req: http.Request, path: str) -> http.Response needs { license.Crypto, sql.Db, std.sys.Clock, std.sys.Random } fails { Denied, license.CryptoFailed, sql.Error } {
+    match path {
+        "/health" => {
+            let _ = sql"SELECT 1".scalar<i64>()?
+            return http.Response.ok("ok\n")
+        }
+        "/assets/app.css" => return asset(APP_CSS, "text/css; charset=utf-8")
+        "/assets/app.js" => return asset(APP_JS, "text/javascript; charset=utf-8")
+        "/assets/icon.svg" => return asset(ICON_SVG, "image/svg+xml")
+        _ => {}
+    }
+    let secret = http.Cookie.get(req.header("cookie") ?? "", COOKIE) ?? ""
+    let is_post = req.method() is .Post
+    let sent = std.text.from_utf8_lossy(if is_post { req.body_bytes() } else { req.query() })
+    let form: Vec<(str, str)> = http.Form.parse(sent)
+    if path == "/login" { return login(config, is_post, form)? }
+    if !is_logged_in(secret)? { return if is_post { http.Response.html(403, message_page("Please log in again", "You were logged out. Go back, reload the page and log in.")) } else { to("/login") } }
+
+    let token = form_token(secret)?
+    if is_post {
+        if !std.crypto.ct_eq(std.bytes.of_str(value(form, "form_token")), std.bytes.of_str(token)) {
+            return http.Response.html(403, message_page("Please try again", "This page was open for too long. Go back, reload it and try again."))
+        }
+        return post(config, path, req, form, secret, token)?
+    }
+    get(config, path, req, form, token)?
+}
+
+fn asset(text: str, kind: str) -> http.Response { http.Response.ok(text.clone()).with_content_type(kind).with_header("cache-control", "public, max-age=300") }
+
+/// After a form, so that reloading the page doesn't send it again.
+fn to(path: str) -> http.Response { http.Response.empty(303).with_header("location", path) }
+
+fn value(form: Vec<(str, str)>, key: str) -> str { http.Form.get_cloned(form, key) ?? "" }
+
+fn login(config: Config, is_post: bool, form: Vec<(str, str)>) -> http.Response needs { license.Crypto, sql.Db, std.sys.Clock, std.sys.Random } fails { Denied, license.CryptoFailed, sql.Error } {
+    if !is_post { return http.Response.html(200, login_page(LoginPage { form_token: "" })) }
+    let .Some(secret) = log_in(value(form, "password"))? else {
+        return http.Response.html(403, login_page(LoginPage { problem: "That password isn't right.", form_token: "" }))
+    }
+    to("/licenses").with_added_header("set-cookie", cookie(config, secret, SESSION_S.to_u64()))
+}
+
+fn cookie(config: Config, secret: str, seconds: u64) -> str {
+    http.Cookie.format(COOKIE, secret, http.CookieOptions { secure: config.address.starts_with("https://"), same_site: .Strict, max_age: .Some(seconds) }) ?? ""
+}
+
+// --- Looking ---
+
+fn frame(section: Section, token: str, form: Vec<(str, str)>) -> Frame { Frame { form_token: token.clone(), section, notice: notice(value(form, "done")) } }
+
+/// From a fixed list, so that a link can't put words on the page.
+fn notice(done: str) -> str {
+    match done {
+        "created" => "License created."
+        "saved" => "Saved."
+        "suspended" => "Suspended. Macs that go online stop at their next check-in."
+        "allowed" => "Allowed again."
+        "removed" => "Device removed."
+        "token-removed" => "Token removed. Whatever used it has no access any more."
+        "product" => "Product created. Add its trust file to your app."
+        _ => ""
+    }
+}
+
+fn get(config: Config, path: str, req: http.Request, form: Vec<(str, str)>, token: str) -> http.Response needs { license.Crypto, sql.Db, std.sys.Clock } fails { Denied, license.CryptoFailed, sql.Error } {
+    let id = req.param(0) ?? ""
+    let page = std.num.clamp(std.num.parse_u64(value(form, "page")) ?? 1, 1, 1_000_000)
+    let html = match path {
+        "/" => return to("/licenses")
+        "/licenses" => licenses_page(frame(.Licenses, token, form), licenses_view(form, page)?)
+        "/licenses/new" => new_license_page(frame(.Licenses, token, form), NewLicensePage { products: choices()?, product: value(form, "product") })
+        "/licenses/{id}" => license_page(frame(.Licenses, token, form), license_view(record(id)?)?)
+        "/products" => products_page(frame(.Products, token, form), ProductsPage { rows: [ProductRow { id: p.id.clone(), name: p.name.clone(), licenses: count_licenses(p.id)?, created: day_of(p.created) } for p in products()?] })
+        "/products/new" => new_product_page(frame(.Products, token, form), NewProductPage {})
+        "/products/{id}" => {
+            let p = product(id)?
+            product_page(frame(.Products, token, form), ProductPage { id: p.id.clone(), name: p.name.clone(), created: day_of(p.created), licenses: count_licenses(p.id)?, trust_file: trust_file(p, "app")?, server_address: config.address.clone() })
+        }
+        "/products/{id}/trust.blood" => {
+            let name = value(form, "namespace")
+            return http.Response.ok(trust_file(product(id)?, if is_namespace(name) { name } else { "app" })?).with_header("content-disposition", "attachment; filename=\"trust.blood\"")
+        }
+        "/activity" => activity_page(frame(.Activity, token, form), ActivityPage { events: [event_row(e) for e in events(.None, page)?], page, pages: pages(count_events()?) })
+        _ => settings_page(frame(.Settings, token, form), settings_view(config, "")?)
+    }
+    http.Response.html(200, move html)
+}
+
+/// Goes into source code, so nothing but a plain name.
+fn is_namespace(name: str) -> bool {
+    if name.is_empty() || name.len() > 100 || !std.text.is_ascii_alpha(name.byte(0)) { return false }
+    for b in std.bytes.of_str(name) { if !std.text.is_ascii_alnum(b) && b != '_' && b != '.' { return false } }
+    true
+}
+
+fn pages(total: u64) -> u64 { std.num.max((total + PAGE - 1) / PAGE, 1) }
+
+fn day_of(seconds: i64) -> str { license.day_text(seconds / DAY) }
+
+/// Such as 2027-03-09 14:05 UTC.
+fn moment(seconds: i64) -> str {
+    let minutes = (seconds % DAY / 60).to_u64()
+    "${day_of(seconds)} ${two(minutes / 60)}:${two(minutes % 60)} UTC"
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+fn choices() -> Vec<ProductChoice> needs { sql.Db } fails { sql.Error } { [ProductChoice { id: p.id.clone(), name: p.name.clone() } for p in products()?] }
+
+fn event_row(e: Event) -> EventRow { EventRow { at: moment(e.at), text: e.text.clone(), license_id: e.license.clone(), license_name: e.name.clone() ?? "" } }
+
+fn licenses_view(form: Vec<(str, str)>, page: u64) -> LicensesPage needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let query = value(form, "q")
+    let only = value(form, "product")
+    let standing: Option<Standing> = match value(form, "standing") {
+        "active" => .Some(.Active)
+        "ends-soon" => .Some(.EndsSoon)
+        "ended" => .Some(.Ended)
+        "suspended" => .Some(.Suspended)
+        _ => .None
+    }
+    let found = find(query, only, standing, page)?
+    let all = choices()?
+    let now = now_s()
+    let rows: Vec<LicenseRow> = []
+    for r in found.rows {
+        let name = r.product.clone()
+        for p in all { if p.id == r.product { name = p.name.clone() } }
+        rows.push(LicenseRow { id: r.id.clone(), name: r.name.clone(), email: r.email.clone(), product: move name, standing: standing_of(r, now), devices: count_devices(.Some(r.id.clone()))?, max_devices: r.max_devices.to_u64(), last_day: last_day_text(r) })
+    }
+    LicensesPage { products: move all, query: move query, product: move only, standing, rows: move rows, total: found.total, page, pages: pages(found.total), active: count(.Active)? + count(.EndsSoon)?, ends_soon: count(.EndsSoon)?, devices: count_devices(.None)? }
+}
+
+fn last_day_text(r: Record) -> str { if r.last_day is .Some(day) { license.day_text(day) } else { "" } }
+
+fn license_view(r: Record) -> LicensePage needs { sql.Db, std.sys.Clock } fails { Denied, sql.Error } {
+    LicensePage {
+        id: r.id.clone(), key: shown_key(r.key), product: product(r.product)?.name.clone(), standing: standing_of(r, now_s()), created: day_of(r.created)
+        name: r.name.clone(), email: r.email.clone(), max_devices: "${r.max_devices}", last_day: last_day_text(r)
+        check_in_days: if r.check_in_days is .Some(n) { "$n" } else { "" }, features: r.features.clone(), note: r.note.clone()
+        devices: [DeviceRow { mac: d.mac.clone(), label: d.label.clone(), activated: day_of(d.activated), last_seen: moment(d.last_seen), offline: d.offline } for d in devices(r.id)?]
+        events: [event_row(e) for e in events(.Some(r.id.clone()), 1)?]
+    }
+}
+
+fn settings_view(config: Config, new_token: str) -> SettingsPage needs { sql.Db } fails { sql.Error } {
+    SettingsPage { tokens: [TokenRow { id: t.id.clone(), name: t.name.clone(), created: day_of(t.created), last_used: if t.last_used is .Some(at) { moment(at) } else { "" } } for t in tokens()?], new_token: new_token.clone(), version: config.version.clone() }
+}
+
+// --- Changing ---
+
+fn draft(form: Vec<(str, str)>) -> Draft {
+    Draft { product: value(form, "product"), name: value(form, "name"), email: value(form, "email"), max_devices: value(form, "max_devices"), last_day: value(form, "last_day"), check_in_days: value(form, "check_in_days"), features: value(form, "features"), note: value(form, "note") }
+}
+
+fn post(config: Config, path: str, req: http.Request, form: Vec<(str, str)>, secret: str, token: str) -> http.Response needs { license.Crypto, sql.Db, std.sys.Clock, std.sys.Random } fails { Denied, license.CryptoFailed, sql.Error } {
+    let id = req.param(0) ?? ""
+    match path {
+        "/logout" => {
+            log_out(secret)?
+            to("/login").with_added_header("set-cookie", cookie(config, "", 0))
+        }
+        "/logout-everywhere" => {
+            log_out_everywhere()?
+            to("/login").with_added_header("set-cookie", cookie(config, "", 0))
+        }
+        "/products" => {
+            let name = value(form, "name")
+            try { to("/products/${add_product(name)?}?done=product") } catch {
+                Denied { status, message, .. } => http.Response.html(status, new_product_page(Frame { form_token: token.clone(), section: .Products, problem: message }, NewProductPage { name: move name }))
+                _ => ?
+            }
+        }
+        "/tokens" => {
+            let f = Frame { form_token: token.clone(), section: .Settings }
+            try { http.Response.html(200, settings_page(f, settings_view(config, add_token(value(form, "name"))?)?)) } catch {
+                Denied { status, message, .. } => http.Response.html(status, settings_page(Frame { form_token: token.clone(), section: .Settings, problem: message }, settings_view(config, "")?))
+                _ => ?
+            }
+        }
+        "/tokens/remove" => {
+            remove_token(value(form, "id"))?
+            to("/settings?done=token-removed")
+        }
+        "/licenses" => {
+            let d = draft(form)
+            try { to("/licenses/${add_license(d)?}?done=created") } catch {
+                Denied { status, message, .. } => {
+                    let page = NewLicensePage { products: choices()?, product: d.product, name: d.name, email: d.email, max_devices: d.max_devices, last_day: d.last_day, check_in_days: d.check_in_days, features: d.features, note: d.note }
+                    http.Response.html(status, new_license_page(Frame { form_token: token.clone(), section: .Licenses, problem: message }, page))
+                }
+                _ => ?
+            }
+        }
+        "/licenses/{id}" => {
+            let d = draft(form)
+            try {
+                change_license(id, d)?
+                to("/licenses/$id?done=saved")
+            } catch {
+                Denied { status, message, .. } => {
+                    // With what was typed, so that nobody has to do it again.
+                    let page = LicensePage { name: d.name, email: d.email, max_devices: d.max_devices, last_day: d.last_day, check_in_days: d.check_in_days, features: d.features, note: d.note, ..license_view(record(id)?)? }
+                    http.Response.html(status, license_page(Frame { form_token: token.clone(), section: .Licenses, problem: message }, page))
+                }
+                _ => ?
+            }
+        }
+        "/licenses/{id}/devices/remove" => {
+            remove_device(id, value(form, "mac"))?
+            to("/licenses/$id?done=removed")
+        }
+        _ => {
+            match req.param(1) ?? "" {
+                "suspend" => {
+                    suspend(id, true)?
+                    to("/licenses/$id?done=suspended")
+                }
+                "allow" => {
+                    suspend(id, false)?
+                    to("/licenses/$id?done=allowed")
+                }
+                "offline" => {
+                    let r = record(id)?
+                    let f = Frame { form_token: token.clone(), section: .Licenses }
+                    try {
+                        let text = activate_offline(id, value(form, "mac"), value(form, "label"))?
+                        http.Response.html(200, license_page(f, LicensePage { offline_license: text, ..license_view(r)? }))
+                    } catch {
+                        Denied { status, message, .. } => http.Response.html(status, license_page(Frame { form_token: token.clone(), section: .Licenses, problem: message }, license_view(r)?))
+                        _ => ?
+                    }
+                }
+                _ => http.Response.html(404, message_page("Not found", "There is no page at this address."))
+            }
+        }
+    }
+}
