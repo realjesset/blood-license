@@ -55,7 +55,7 @@ provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
 | `.Revoked` | It is no longer accepted |
 | `.KeyUnusable` | Restart the Mac. If that doesn't help, make a new code with `desk.new_mac_code()` and ask for a new license |
 
-`.KeyUnusable` can pass by itself, so don't stop someone who was licensed a moment ago because of it. **Only call `new_mac_code` when the user asks for it:** it ends the license they have.
+`.KeyUnusable` can pass by itself, so give someone who was licensed a moment ago an hour before you stop new work because of it. **Only call `new_mac_code` when the user asks for it:** it ends the license they have.
 
 A license ends at noon UTC on the day after its last day, when that day is over everywhere.
 

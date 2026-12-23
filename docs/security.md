@@ -24,7 +24,7 @@ Signatures are ECDSA with SHA-256. Encryption is ECIES with AES-GCM. All of it i
 No licensing can stop someone who controls the computer the app runs on. Know what is left:
 
 - **A customer with a license can copy your program out of memory or from the folder it runs in**, and remove the checks. That copy then works for others. Locking means they need a license to start with. It doesn't make it impossible.
-- **Time can be held back by someone who works at it:** by putting back an older copy of the app's data folder, by making its file read-only, or by setting the clock back again before every start.
+- **Time can be held back by someone who works at it:** by putting back an older copy of the app's data folder, by making its file read-only, by setting the clock back again before every start, or by setting it back to when a renewal was made that they never entered.
 - **Revoking doesn't reach an app that is already installed.** It counts for new licenses and your next release.
 - **The issuer can't tell whether a Mac code came from a Secure Enclave.** Someone who writes their own software can send you an ordinary key. Your app won't accept a license made for it, but their software can read the content key from it.
 - **Other programs of the same user** can change files in the app's folder, including unlocked programs while they run.

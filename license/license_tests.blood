@@ -185,6 +185,23 @@ test "time goes on for a license while the clock stays set back" {
     } }
 }
 
+test "putting a slow clock right costs nothing, even if the seller's clock is a little fast" {
+    provide { std.sys.Host, Security } { provide { Crypto.System } {
+        let dir = std.r#test.TempDir.with_prefix("license")?
+        defer std.r#test.TempDir.close(move dir)?
+        let signing = Crypto.new_key()?
+        let desk = Desk.new(dir.path(), Trust { key: public_half(signing).to_vec() })
+        let right = now_s()
+        let text = issue(desk, signing, Crypto.new_key()?, "a", .Some(right / DAY + 10), 120)?
+        assert (provide { At(right - 700 * DAY) } { desk.install(text)? }) is .Valid(_)
+        assert check_at(desk, right) is .Valid(_)
+        assert check_at(desk, right + 7200) is .Valid(_)
+        // Synchronizing can also set it back a little.
+        assert check_at(desk, right + 60) is .Valid(_)
+        assert check_at(desk, right + 9 * DAY) is .Valid(_)
+    } }
+}
+
 test "a renewal that is entered while the clock is ahead still works once it is right" {
     provide { std.sys.Host, Security } { provide { Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("license")?

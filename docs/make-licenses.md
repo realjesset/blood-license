@@ -30,7 +30,7 @@ A license works offline, so nothing tells a customer's Mac that you revoked it. 
 | They say | Do this |
 | --- | --- |
 | "I have a new Mac" | Make a license for the new code. Revoke the old one if they gave the Mac away |
-| "It says it ended", but the last day is still to come | Their clock was once past that day. Renew the license, which starts from your clock |
+| "It says it ended", but the last day is still to come | Their clock was once past that day. They correct their clock, and you renew the license, which starts from your clock |
 | "The key can't be used" | Restart the Mac. If it stays, they moved to a new Mac or the file was damaged. They make a new code in the app, and you make a license for it |
 | "It's for another Mac", on the same Mac | The app's folder was deleted, and the key with it. Make a license for the new code |
 | "I moved to a new user account" | Each account has its own code |

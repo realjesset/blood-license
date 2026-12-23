@@ -6,6 +6,8 @@ const LOCK_FILE: str = "mac.lock"
 const LICENSE_FILE: str = "license"
 /// How far time moves on before it is worth writing down.
 const NOTE_TIME_EVERY: i64 = 3600
+/// Two clocks that are both right can still differ by this much, such as the seller's and this one.
+const CLOCKS_DIFFER: i64 = DAY
 
 /// This Mac's key, and what is known about the time. All of it is signed with that key, so it can't
 /// be edited, and deleting it makes the license useless. Putting back an older copy of the whole
@@ -136,16 +138,16 @@ fn Desk.judge_text(d: Desk, text: str) -> (State, Option<Note>) needs { Crypto, 
     let seen = if newer { l.issued } else { old.seen }
     let issued = std.num.max(l.issued, old.issued)
     let clock = now_s()
-    // A clock that isn't behind is believed. It may just have been put right, and that jump isn't
-    // time that passed.
-    let passed = if newer || clock >= seen { 0 } else { std.num.max(clock - old.clock, 0) }
+    // A clock that isn't really behind is believed. It may just have been put right, and that jump
+    // isn't time that passed.
+    let passed = if newer || clock >= seen - CLOCKS_DIFFER { 0 } else { std.num.max(clock - old.clock, 0) }
     let now = std.num.max(clock, seen + passed)
     let state = judge(move l, code_of(k.public), now, d.trust.revoked)
     let worth_noting = match state {
         .Valid(valid) => {
             if unlock(valid, k.handle) is .None { return (.KeyUnusable, .None) }
-            // Also when the clock was set back, so that time is counted from there.
-            newer || now >= seen + NOTE_TIME_EVERY || clock <= old.clock - NOTE_TIME_EVERY
+            // Also when the clock was changed, so that time is counted from there.
+            newer || now >= seen + NOTE_TIME_EVERY || clock <= old.clock - NOTE_TIME_EVERY || clock >= old.clock + NOTE_TIME_EVERY
         }
         // The moment it ends has to be noted, or turning the clock back would bring it to life
         // again. But a new license that looks ended may only mean that this clock is ahead. Noting

@@ -99,7 +99,7 @@ Rules for both:
 - Call `desk.mac_code()` before `check`. It makes this Mac's key the first time.
 - In an app that stays open, check again every ten minutes or so, and before starting the work that is paid for.
 - **Never stop work that is already running** because a license ended.
-- If a check in a running app says `.KeyUnusable` after `.Valid`, carry on. That can pass.
+- If a check in a running app says `.KeyUnusable` after `.Valid`, check again for up to an hour before asking for a license. It can pass by itself, but don't ignore it for good.
 - Only call `desk.new_mac_code()` when the user clicks something for it. It ends the license they have.
 - Don't change the app's exit codes or output when there is a license.
 
