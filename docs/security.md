@@ -43,7 +43,7 @@ No licensing can stop someone who controls the computer the app runs on. Know wh
 
 - Apple hasn't documented the attribute (`toid`) that lets an app without entitlements keep a Secure Enclave key. If a macOS update removes it, customers need new licenses.
 - Blood is pre-alpha.
-- Version 0.1.0 was reviewed by three AI models in several rounds, independently, and what they found was fixed or is listed above. **No human security firm has audited it.**
+- Each version was reviewed by three AI models in several rounds, independently, and what they found was fixed or is listed above. That includes the license server. **No human security firm has audited it.**
 
 ## Report a problem
 

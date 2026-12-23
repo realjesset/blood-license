@@ -28,7 +28,11 @@ fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env,
         match o {
             .Refused { message, .. } => std.sys.Stdio.eprintln(message)
             .Unreachable => std.sys.Stdio.eprintln("The license server can't be reached. Check the internet connection and try again.")
-            .Answered(_) => {}
+            // The license that came back may not be good here, and then it wasn't kept.
+            .Answered { state } => if !(state is .Valid(_)) {
+                std.sys.Stdio.eprintln(state.message())
+                return 1
+            }
         }
     }
     // Whatever the server said, the license on this Mac decides.

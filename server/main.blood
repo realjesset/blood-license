@@ -95,7 +95,7 @@ fn import_product(name: str, folder: str) -> str needs { license.Crypto, sql.Db,
         for e in ledger.entries {
             // What was signed counts, so that a damaged list can't let a revoked Mac back in.
             let signed = license.read(e.text, license.public_half(secret(keys.signing)))
-            if !(signed is .Some(l) && l.mac == e.license.mac) { fail denied(500, "bad_import", "The list of licenses in $folder is damaged, or belongs to other keys. Use your backup.") }
+            if signed != .Some(e.license.clone()) { fail denied(500, "bad_import", "The list of licenses in $folder is damaged, or belongs to other keys. Use your backup.") }
             note_serial(e.license.mac, e.license.serial)?
             if e.revoked { let _ = sql"INSERT INTO revoked(product, mac) VALUES($id, ${e.license.mac}) ON CONFLICT DO NOTHING".exec()? }
         }

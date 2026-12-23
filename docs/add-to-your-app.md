@@ -104,7 +104,7 @@ blood-license lock path/to/trust.blood presets.json "Your.app/Contents/Resources
 let presets = desk.unlock_data(std.path.join(resources, "presets.locked"))?
 ```
 
-It is opened in memory only, and needs a license that is valid now. Taking the checks out of the app doesn't bring the data back. Load it where it is used, not at the start, and never write it to a file or a log.
+It is opened in memory only, and needs a license that is valid now. Taking the checks out of the app doesn't bring the data back. Load it before the work that needs it, and keep it in memory until that is done, because it can't be opened any more once the license has ended. Never write it to a file or a log.
 
 Don't lock what a customer needs to open their own files after a license has ended.
 

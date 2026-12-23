@@ -40,10 +40,42 @@ says "suspended" app two activate "$key"
 says "Licensed to Smoke" app two
 seller -d '{}' "$at/v1/licenses/$id/allow"
 says "Licensed to Smoke" app two activate "$key"
+# An app that doesn't accept the license gives its place back.
+sed 's/REVOKED: \[str; 0\] = \[\]/REVOKED: [str; 1] = ["'"$id"'"]/' "$work/trust.blood" > online/example/trust.blood
+grep -q "$id" online/example/trust.blood || fail "the test couldn't revoke the license"
+blood build online_example.main -o "$work/refusing" > /dev/null
+says "needs a license" app two deactivate
+good=$work/app; mv "$work/app" "$work/kept"; cp "$work/refusing" "$good"
+says "no longer accepted\|revoked" app one activate "$key"
+mv "$work/kept" "$good"
+says "Licensed to Smoke" app two activate "$key"
 # Stopped after the answer, before the license was in place: the next start finishes it.
 mv "$work/two/license-key" "$work/two/license-key.next"; rm "$work/two/license"
 says "Licensed to Smoke" app two
 [ -f "$work/two/license-key" ] && [ ! -f "$work/two/license-key.next" ] || fail "the activation wasn't finished"
+# A server in trouble hasn't said no, so nothing is given up.
+mv "$work/two/license-key" "$work/two/license-key.next"; rm "$work/two/license"
+python3 - 4199 <<'PY' &
+import http.server, sys
+class Broken(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.send_response(500); self.end_headers()
+        self.wfile.write(b'{"code": "server_error", "message": "x"}')
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Broken).serve_forever()
+PY
+broken=$!
+sleep 1
+server=http://127.0.0.1:4199 says "can't be reached" app two
+kill $broken
+unset server
+[ -f "$work/two/license-key.next" ] || fail "a server error lost the key"
+says "Licensed to Smoke" app two
+# This Mac's key is no use any more: the app still starts and says so.
+cp "$work/two/mac.json" "$work/mac.before"; echo "{" > "$work/two/mac.json"
+says "key can" app two
+cp "$work/mac.before" "$work/two/mac.json"
+says "Licensed to Smoke" app two
 [ -z "$(find "$work/one" "$work/two" -name 'request*')" ] || fail "a request was left behind"
 [ "$(stat -f %Lp "$work/two/license-key")" = 600 ] || fail "others can read the license key"
 echo "e2e: ok"

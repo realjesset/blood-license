@@ -120,16 +120,16 @@ It is away for a second or two. Apps don't notice, because they only check in no
 
 ```sh
 # Docker, from the deploy folder. It takes over the files when it starts.
-docker compose stop server
-docker compose cp server:/var/lib/blood-license ~/blood-license-before &&
+docker compose stop server &&
+  docker compose cp server:/var/lib/blood-license ~/blood-license-before &&
   docker compose run --rm --no-deps --entrypoint sh server -c 'rm -rf /var/lib/blood-license/*' &&
   docker compose cp ~/blood-license-backup-2027-01-31-0900/. server:/var/lib/blood-license &&
   docker compose start server
 
 # Linux service
-sudo systemctl stop blood-license-server
-sudo mv /var/lib/blood-license /var/lib/blood-license-before
-sudo cp -a ~/blood-license-backup-2027-01-31-0900 /var/lib/blood-license &&
+sudo systemctl stop blood-license-server &&
+  sudo mv /var/lib/blood-license /var/lib/blood-license-before &&
+  sudo cp -a ~/blood-license-backup-2027-01-31-0900 /var/lib/blood-license &&
   sudo chown -R blood-license:blood-license /var/lib/blood-license &&
   sudo systemctl start blood-license-server
 ```

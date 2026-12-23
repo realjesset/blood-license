@@ -200,10 +200,14 @@ pub fn suspend(id: str, yes: bool) needs { sql.Db, std.sys.Clock } fails { Denie
 }
 
 /// Frees its place. The app on it works until its license runs out, and can't check in again.
-pub fn remove_device(id: str, mac: str) needs { sql.Db, std.sys.Clock } fails { Denied, sql.Error } {
+pub fn remove_device(id: str, mac: str) needs { sql.Db, std.sys.Clock } fails { Denied, sql.Error } { free_place(id, mac, .Seller)? }
+
+fn free_place(id: str, mac: str, by: By) needs { sql.Db, std.sys.Clock } fails { Denied, sql.Error } {
     sql.tx_write(|mut tx: sql.Tx| -> () { provide { sql.InTx(tx.id()) } {
         let label = sql"SELECT label FROM devices WHERE license = $id AND mac = $mac".scalar_opt<str>()?
         let .Some(name) = label else { fail denied(404, "unknown_device", "This license isn't active on that Mac.") }
+        // A license made by hand doesn't check in, so the place isn't the customer's to give away.
+        if !(by is .Seller) && sql"SELECT offline FROM devices WHERE license = $id AND mac = $mac".scalar<bool>()? { fail denied(403, "offline_device", "This Mac has a license that works offline. Only whoever you got it from can free its place.") }
         let _ = sql"DELETE FROM devices WHERE license = $id AND mac = $mac".exec()?
         note(id, "Removed from $name")?
     } })?
@@ -242,10 +246,7 @@ pub fn deactivate(a: Activation) needs { sql.Db, std.sys.Clock } fails { Denied,
     let id = license_with(a)?
     let .Some(public) = license.read_mac_code(a.mac) else { fail denied(422, "bad_mac", "That isn't a complete Mac code. It starts with MAC-.") }
     let mac = license.code_of(public)
-    let offline = sql"SELECT offline FROM devices WHERE license = $id AND mac = $mac".scalar_opt<bool>()? ?? false
-    // Its license never runs out, so the place isn't the customer's to give away.
-    if offline { fail denied(403, "offline_device", "This Mac has a license that works offline. Only whoever you got it from can free its place.") }
-    try { remove_device(id, mac)? } catch {
+    try { free_place(id, mac, .Customer)? } catch {
         Denied { code, status, message } => if code != "unknown_device" { fail denied(status, code, message) }
         _ => ?
     }
@@ -310,7 +311,7 @@ fn take_place(r: Record, mac: str, label: str, by: By, now: i64) needs { sql.Db 
         let window = if r.check_in_days is .Some(days) { std.num.max(MOVE_DAYS, days + 2) } else { now / DAY }
         let since = now - window * DAY
         let moves = sql"SELECT count(*) FROM events WHERE license = ${r.id} AND activation = 1 AND at > $since".scalar<i64>()?
-        if moves >= r.max_devices + MOVES { fail denied(403, "too_many_moves", "This license was moved to other Macs too often. ${if window > MOVE_DAYS + 2 { "Contact" } else { "Try again in a few days, or contact" }} whoever you got it from.") }
+        if moves >= r.max_devices + MOVES { fail denied(403, "too_many_moves", "This license was moved to other Macs too often. ${if window > MOVE_DAYS + 2 { "Contact" } else { "Try again in some weeks, or contact" }} whoever you got it from.") }
     }
     let _ = sql"INSERT INTO devices(license, mac, label, activated, last_seen, offline) VALUES(${r.id}, $mac, $label, $now, $now, $offline)".exec()?
     let text = if offline { "License made for $label, which works offline" } else { "Activated on $label" }

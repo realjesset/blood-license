@@ -4,6 +4,10 @@ const CURL: str = "/usr/bin/curl"
 const KEY_FILE: str = "license-key"
 /// A key whose license may not be installed yet, because the app was stopped in between.
 const NEW_KEY_FILE: str = "license-key.next"
+/// When this Mac last asked, by its own clock.
+const ASKED_FILE: str = "check-in-asked"
+/// How often to ask while the license still works, so that being offline doesn't slow the app down.
+const ASK_EVERY: i64 = 3600
 const REQUEST_FILE: str = "request"
 const LOCK_FILE: str = "online.lock"
 /// More than any license needs, in bytes.
@@ -42,17 +46,59 @@ pub fn activate(desk: license.Desk, server: Server, key: str, label: str) -> Out
     ask(desk, server, key, label, false)?
 }
 
+/// Keeps a license that was made by hand, if it is valid here. The key from before is forgotten, or
+/// the next check-in would put its license back.
+pub fn install(desk: license.Desk, text: str) -> license.State needs { license.Crypto, std.sys.Clock, std.sys.Fs } fails { license.CryptoFailed, std.sys.IoError } {
+    let turn = wait_for_turn(desk)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let state = desk.install(text)?
+    if state is .Valid(_) {
+        for name in [NEW_KEY_FILE, KEY_FILE] { forget(desk, name)? }
+    }
+    state
+}
+
 priv fn ask(desk: license.Desk, server: Server, key: str, label: str, check_in: bool) -> Outcome needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
     let mac = desk.mac_code()?
     let answer = send(desk, server, "/v1/activate", std.json.encode(Ask { product: server.product.clone(), key: key.clone(), mac, label: label.clone(), check_in }))?
     let .Some((status, body)) = answer else { return .Unreachable }
-    if status != 200 { return refusal(body) }
+    if status != 200 { return refusal(status, body) }
     let .Ok(yes) = (try std.json.decode<Yes>(body)) else { return .Unreachable }
     // Until the license is in place, the next check-in goes on from here.
     write_private(desk, NEW_KEY_FILE, key.trim())?
     let state = desk.install(yes.license)?
-    if state is .Valid(_) { std.sys.Fs.rename(desk.file(NEW_KEY_FILE), desk.file(KEY_FILE))? } else { std.sys.Fs.remove(desk.file(NEW_KEY_FILE))? }
+    if state is .Valid(_) {
+        std.sys.Fs.rename(desk.file(NEW_KEY_FILE), desk.file(KEY_FILE))?
+    } else {
+        // This app doesn't accept it, so it shouldn't take a place either.
+        if saved(desk, KEY_FILE) != .Some(key.trim()) { let _ = free_place(desk, server, key)? }
+        forget(desk, NEW_KEY_FILE)?
+    }
     .Answered(state)
+}
+
+/// Ends an activation that the app was stopped in. `.None` if there was none.
+priv fn finish(desk: license.Desk, server: Server, label: str) -> Option<Outcome> needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
+    let .Some(key) = saved(desk, NEW_KEY_FILE) else { return .None }
+    let outcome = ask(desk, server, key, label, true)?
+    // Then the license from before goes on as it was.
+    if outcome is .Refused { .. } { forget(desk, NEW_KEY_FILE)? }
+    .Some(move outcome)
+}
+
+/// Tells the server that this Mac no longer uses the key.
+priv fn free_place(desk: license.Desk, server: Server, key: str) -> Outcome needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
+    let mac = desk.mac_code()?
+    let answer = send(desk, server, "/v1/deactivate", std.json.encode(Ask { product: server.product.clone(), key: key.clone(), mac, label: "" }))?
+    let .Some((status, body)) = answer else { return .Unreachable }
+    if status != 200 { return refusal(status, body) }
+    // Not just any answer, such as the login page of a hotel's network.
+    let done: Option<Done> = try std.json.decode<Done>(body)
+    if done is .Some(d) && d.ok { .Answered(.Missing) } else { .Unreachable }
+}
+
+priv fn forget(desk: license.Desk, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(desk.file(name))? { std.sys.Fs.remove(desk.file(name))? }
 }
 
 /// One at a time, from the first look at the files to the last change, so that what one part of the
@@ -66,7 +112,7 @@ priv fn wait_for_turn(desk: license.Desk) -> std.os.Fd needs { license.Crypto, s
     fd
 }
 
-priv fn saved_key(desk: license.Desk, name: str) -> Option<str> needs { std.sys.Fs } {
+priv fn saved(desk: license.Desk, name: str) -> Option<str> needs { std.sys.Fs } {
     try { .Some(std.sys.Fs.read_text(desk.file(name))?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
 }
 
@@ -84,29 +130,27 @@ priv fn write_private(desk: license.Desk, name: str, text: str) needs { std.sys.
     std.sys.Fs.rename(unfinished, path)?
 }
 
-/// Checks in again if it is nearly time, also to fetch a renewal, and does nothing otherwise. Call it when the app starts and
-/// once a day. Until the last day has passed, the app works whatever comes of it.
+/// Checks in again if it is nearly time, also to fetch a renewal, and does nothing otherwise. Call
+/// it when the app starts and once a day. Until the last day has passed, the app works whatever comes of it.
 pub fn check_in(desk: license.Desk, server: Server, label: str) -> Option<Outcome> needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
     // Without a key there is nothing to do, and no reason to make this Mac's.
-    if saved_key(desk, KEY_FILE) is .None && saved_key(desk, NEW_KEY_FILE) is .None { return .None }
+    if saved(desk, KEY_FILE) is .None && saved(desk, NEW_KEY_FILE) is .None { return .None }
+    // Then no license can be used until the user asks for a new code, and `check` says so.
+    if desk.check() is .KeyUnusable { return .None }
     let turn = wait_for_turn(desk)?
     defer std.sys.Fs.close_quiet(move turn)
-    if saved_key(desk, NEW_KEY_FILE) is .Some(key) {
-        let outcome = ask(desk, server, key, label, true)?
-        // Then the license from before goes on as it was.
-        if outcome is .Refused { .. } { std.sys.Fs.remove(desk.file(NEW_KEY_FILE))? }
-        return .Some(move outcome)
-    }
+    if finish(desk, server, label)? is .Some(outcome) { return .Some(outcome) }
     let due = match desk.check() {
         .CheckInDue => true
         // Also when the license itself ends soon: it may have been renewed since.
-        .Valid(l) => l.last_day is .Some(_) && (desk.days_left() ?? 0) < EARLY
+        .Valid(l) => l.last_day is .Some(_) && (desk.days_left() ?? 0) < EARLY && !asked_lately(desk)
         // The seller may have moved the last day, or allowed it again.
         .Expired(_) | .Revoked => true
         _ => false
     }
     if !due { return .None }
-    let .Some(key) = saved_key(desk, KEY_FILE) else { return .None }
+    let .Some(key) = saved(desk, KEY_FILE) else { return .None }
+    std.sys.Fs.write_atomic(desk.file(ASKED_FILE), std.bytes.of_str("${now_s()}"))?
     .Some(ask(desk, server, key, label, true)?)
 }
 
@@ -114,22 +158,31 @@ pub fn check_in(desk: license.Desk, server: Server, label: str) -> Option<Outcom
 pub fn deactivate(desk: license.Desk, server: Server) -> Outcome needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
     let turn = wait_for_turn(desk)?
     defer std.sys.Fs.close_quiet(move turn)
-    let .Some(key) = saved_key(desk, KEY_FILE) else { return .Refused { code: "no_key", message: "This Mac wasn't activated with a license key." } }
-    let mac = desk.mac_code()?
-    let answer = send(desk, server, "/v1/deactivate", std.json.encode(Ask { product: server.product.clone(), key, mac, label: "" }))?
-    let .Some((status, body)) = answer else { return .Unreachable }
-    if status != 200 { return refusal(body) }
-    // Not just any answer, such as the login page of a hotel's network.
-    let done: Option<Done> = try std.json.decode<Done>(body)
-    if !(done is .Some(d) && d.ok) { return .Unreachable }
-    desk.remove_license()?
-    std.sys.Fs.remove(desk.file(KEY_FILE))?
-    .Answered(.Missing)
+    // Which license is installed isn't known until then.
+    if finish(desk, server, "")? is .Some(.Unreachable) { return .Unreachable }
+    let .Some(key) = saved(desk, KEY_FILE) else { return .Refused { code: "no_key", message: "This Mac wasn't activated with a license key." } }
+    let outcome = free_place(desk, server, key)?
+    if outcome is .Answered(_) {
+        desk.remove_license()?
+        forget(desk, KEY_FILE)?
+    }
+    outcome
 }
 
-priv fn refusal(body: str) -> Outcome {
+/// A server in trouble hasn't said no.
+priv fn refusal(status: u64, body: str) -> Outcome {
+    if status >= 500 { return .Unreachable }
     let no: Option<No> = try std.json.decode<No>(body)
     if move no is .Some(n) { .Refused { code: n.code.clone(), message: n.message.clone() } } else { .Unreachable }
+}
+
+fn now_s() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+priv fn asked_lately(desk: license.Desk) -> bool needs { std.sys.Clock, std.sys.Fs } {
+    let .Some(text) = saved(desk, ASKED_FILE) else { return false }
+    let at: Option<i64> = try std.num.parse_i64(text)
+    let ago = now_s() - (at ?? 0)
+    ago >= 0 && ago < ASK_EVERY
 }
 
 /// The status and the body. What is sent goes through a file that only the user can read, because

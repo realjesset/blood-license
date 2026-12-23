@@ -33,7 +33,7 @@ let server = license.online.Server { address: "https://licenses.example.com", pr
 
 // The user typed a key.
 match license.online.activate(desk, server, key, "Ada's MacBook")? {
-    .Answered(_) => {}
+    .Answered { state } => show(state.message())
     .Refused { message, .. } => show(message)
     .Unreachable => show("The license server can't be reached. Try again later.")
 }
@@ -46,6 +46,8 @@ let state = desk.check()
 ```
 
 `desk.check()` can now also say `.CheckInDue`: the license may be fine, but the app hasn't reached the server for too long. [`online/example`](../online/example/main.blood) is a complete app.
+
+To enter a license that you made by hand, use `license.online.install(desk, text)`. It also forgets the key from before, so that the next check-in doesn't put the old license back.
 
 These calls wait for the network, for up to ten seconds. Don't make them while drawing a window. They use the `curl` that comes with macOS, because Blood's own HTTPS isn't audited yet. The license itself is signed, so nobody on the way can change it.
 
