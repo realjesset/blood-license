@@ -74,9 +74,15 @@ test "one place isn't enough for any number of Macs" {
             }
         }
         assert code(ask(r, mac()?)) == "too_many_moves"
+        // A Mac that goes on for a year counts for a year.
+        change_license(forever.id, Draft { name: "B", check_in_days: "365" })?
+        assert provide { At(NOW + 300 * DAY) } { code(ask(forever, mac()?)) } == "too_many_moves"
+        assert provide { At(NOW + 368 * DAY) } { code(ask(forever, mac()?)) } == ""
+        deactivate(ask(forever, devices(forever.id)?[0].mac))?
+        change_license(forever.id, Draft { name: "B", check_in_days: "" })?
         // The seller still can.
         let _ = activate_offline(r.id, mac()?, "Studio")?
-        provide { At(NOW + 31 * DAY) } {
+        provide { At(NOW + 33 * DAY) } {
             assert code(ask(forever, mac()?)) == "too_many_moves"
             assert code(ask(r, mac()?)) == "too_many_devices"
             remove_device(r.id, devices(r.id)?[0].mac)?

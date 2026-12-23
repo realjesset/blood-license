@@ -84,7 +84,7 @@ priv fn write_private(desk: license.Desk, name: str, text: str) needs { std.sys.
     std.sys.Fs.rename(unfinished, path)?
 }
 
-/// Checks in again if it is nearly time, and does nothing otherwise. Call it when the app starts and
+/// Checks in again if it is nearly time, also to fetch a renewal, and does nothing otherwise. Call it when the app starts and
 /// once a day. Until the last day has passed, the app works whatever comes of it.
 pub fn check_in(desk: license.Desk, server: Server, label: str) -> Option<Outcome> needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
     // Without a key there is nothing to do, and no reason to make this Mac's.
@@ -99,7 +99,8 @@ pub fn check_in(desk: license.Desk, server: Server, label: str) -> Option<Outcom
     }
     let due = match desk.check() {
         .CheckInDue => true
-        .Valid(l) => l.check_in && (desk.days_left() ?? 0) < EARLY
+        // Also when the license itself ends soon: it may have been renewed since.
+        .Valid(l) => l.last_day is .Some(_) && (desk.days_left() ?? 0) < EARLY
         // The seller may have moved the last day, or allowed it again.
         .Expired(_) | .Revoked => true
         _ => false

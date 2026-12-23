@@ -75,7 +75,7 @@ export PATH="$HOME/.local/bin:$HOME/.blood/bin:$PATH"
 
 If a license server already has this app as a product, skip this. Ask the user for the trust file from the product's page there, with the app's namespace, and use it as `trust.blood` in step 5.
 
-If `BLOOD_LICENSE_DIR` is set, someone is trying things out. **Ask** before going on, because the keys would go there and not where they are kept for good.
+If `BLOOD_LICENSE_DIR` is set, someone is trying things out. **Ask** before going on, unless the user has said that it's meant, because the keys would go there and not where they are kept for good.
 
 ```sh
 blood-license "APP NAME" init
@@ -173,10 +173,35 @@ Add to `licensed.blood`, with the address of the server and the product's id. Th
 const LICENSE_SERVER: license.online.Server = license.online.Server { address: "https://licenses.example.com", product: "PRODUCT ID" }
 ```
 
-- **When the user enters something:** text that starts with `LIC1` is a license and goes to `desk.install`. Anything else is a key and goes to `license.online.activate(desk, LICENSE_SERVER, key, label)?`. `label` is what the seller sees, such as the name of the Mac.
-- **At the start and once a day while it is open:** `license.online.check_in(desk, LICENSE_SERVER, label)?`. It does nothing until it is nearly time.
+This is the part that differs from step 6. In an app with a window, `message` goes on the license screen instead:
+
+```blood
+/// Takes a license key, or a license that was made by hand. The sentence is for the user.
+fn enter_license(text: str, label: str) -> (bool, str) needs { license.Crypto, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
+    let desk = license_desk()
+    let state = if text.trim().starts_with("LIC1") { desk.install(text)? } else {
+        match license.online.activate(desk, LICENSE_SERVER, text, label)? {
+            .Answered { state } => state
+            .Refused { message, .. } => return (false, message)
+            .Unreachable => return (false, "The license server can't be reached. Try again later.")
+        }
+    }
+    (state is .Valid(_), state.message())
+}
+
+/// Whether what is paid for may run. `edition` is empty if any license will do.
+fn may_run(edition: str, label: str) -> bool needs { license.Crypto, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let desk = license_desk()
+    // Does nothing until it is nearly time. Whatever comes of it, the check decides.
+    let _checked_in: Option<Option<license.online.Outcome>> = try license.online.check_in(desk, LICENSE_SERVER, label)
+    if desk.check() is .Valid(l) { edition.is_empty() || l.has(edition) } else { false }
+}
+```
+
+- `label` is what the seller sees, such as the name of the Mac from `std.sys.Env.hostname()`.
+- `state.message()` for `.Missing` talks about sending a code. Say "Enter your license key" there instead.
+- An app that stays open calls `check_in` at the start and once a day.
 - **Somewhere in the settings:** "Stop using this license on this Mac", which calls `license.online.deactivate(desk, LICENSE_SERVER)?` after asking.
-- Show the `message` of `.Refused`. For `.Unreachable`, say that the license server can't be reached, and to try again later.
 - **Whatever these return, `desk.check()` decides.** Without the internet the app goes on until the days are over.
 - They wait for the network for up to ten seconds, so never call them while drawing. Use the app's own way of doing slow work.
 - For "both", keep the Mac code on the license screen, under "This Mac can't go online".
@@ -185,7 +210,14 @@ const LICENSE_SERVER: license.online.Server = license.online.Server { address: "
 
 The server needs the same keys as the app, so the user imports the folder from step 4 into it: [Moving from the tool on your Mac](https://github.com/realjesset/blood-license/blob/main/docs/host-the-server.md#everyday-things). From then on they make licenses on the server's page only, and take `trust.blood` for each release from there.
 
-How long the app may go without the internet, the number of Macs, the last day and editions are chosen for each license on that page, not in the app. For a shop, give the user the call from [the API guide](https://github.com/realjesset/blood-license/blob/main/docs/license-keys.md#for-your-store-or-scripts) with their product id and choices filled in. Its token belongs on their shop's server and **never in the app**.
+How long the app may go without the internet, the number of Macs, the last day and editions are chosen for each license on that page, not in the app. For a shop, give the user this call with their choices filled in. The token is made on the server's settings page. It belongs on the shop's server and **never in the app**:
+
+```sh
+curl https://licenses.example.com/v1/licenses -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"product": "PRODUCT ID", "name": "CUSTOMER", "email": "EMAIL", "last_day": "2027-12-31", "max_devices": 1, "check_in_days": 30, "features": ["pro"], "reference": "ORDER NUMBER"}'
+```
+
+The answer has the `key` for the customer. A trial has a `last_day` two weeks from now, say. Leave `last_day` empty for forever, `check_in_days` at 0 for never, and `features` empty without editions. The `reference` makes sure that a sale which is reported twice gives one license. Use these names exactly, because others are ignored.
 
 ## 8. Protect it (if the user wants more than a check)
 
@@ -193,27 +225,30 @@ Encryption is what works: what a license has to open isn't in the app for someon
 
 1. **Data.** Move what the app can't work without, such as tables, templates, prompts or presets, out of the source into a file. Read it with `desk.unlock_data(path)?` where it is used, and never write or log it.
 2. **Programs** that the app starts itself: `desk.unlock_programs(folder, ["name"])?`. Read [how to clean up after them](https://github.com/realjesset/blood-license/blob/main/docs/add-to-your-app.md#4-lock-your-programs-optional) first.
-3. In the app's release script, in this order:
+   An edition such as Pro isn't encrypted on its own: any license of the app opens what is locked.
+3. **Where it goes:** `Contents/Resources` in an app bundle. For a command-line app, beside the program. Find it from the real path of the program, `std.sys.Fs.resolve` on `std.os.argv0_bytes()`, and never from the folder the user is in.
+4. In the app's release script, or a new `release.sh` if there is none, in this order. **Signing has to come after `strip`,** or macOS ends the program without a word:
 
    ```sh
-   strip -x "$APP/Contents/MacOS/NAME"       # function names show where the checks are
-   # sign the programs that will be locked
-   blood-license lock path/to/trust.blood FILE "$APP/Contents/Resources/FILE.locked"
-   # then sign the app
+   blood build --release -o "$OUT/NAME"
+   strip -x "$OUT/NAME"                      # function names show where the checks are
+   # programs that will be locked: strip and sign them now, before locking
+   blood-license lock path/to/trust.blood FILE "$OUT/FILE.locked"
+   codesign --force --sign "${SIGN_IDENTITY:--}" "$OUT/NAME"   # last, and the whole bundle if there is one
    ```
 
-4. **The unlocked file must not be in the release,** nor its content in the program. Check both: `strings - PROGRAM | grep "something from the file"` finds nothing.
-5. For development, read the plain file only when there is no locked one, and only from the source folder.
+5. **The unlocked file must not be in the release,** nor its content in the program. Check both: `strings - PROGRAM | grep "something from the file"` finds nothing.
+6. For development, read the plain file only when there is no locked one, and only from the source folder.
 
 If nothing in the app suits, say so and stay with the check. Don't lock what customers need to open their own files.
 
 ## 9. Prove it
 
-Run the app with a throwaway home, `HOME=$(mktemp -d)`, so that the user's own data stays as it is:
+Run the built app with a throwaway home, so that the user's own data stays as it is. Set it for the app alone, `HOME=$(mktemp -d) path/to/app`, because `blood` keeps its packages in the home folder:
 
 1. `blood check`, `blood lint` and `blood test` pass as before.
 2. Build it. Run it without a license: it shows the code and doesn't start.
-3. Run it with `--license nonsense`: it says the license isn't complete.
+3. Run it with `--license nonsense`: it says the license isn't complete. With license keys, use `LIC1nonsense` for this, because anything else is taken for a key.
 4. With paid features only: what is free works without a license, and what is paid doesn't.
 5. With something encrypted: build a release, and see that the content isn't in the app and that the feature refuses to work without a license.
 6. With license keys: enter `AAAAA-BBBBB-CCCCC-DDDDD-EEEEE`. It says that the key isn't right, or without a server that it can't be reached, and never crashes.

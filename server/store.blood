@@ -4,7 +4,8 @@ namespace server
 
 const DAY: i64 = 86_400
 const ENDS_SOON: i64 = 30
-/// How often in this many days a customer may use more new Macs than the license has places.
+/// A customer may use this many more new Macs than the license has places, in this many days or as
+/// long as a Mac goes on without a check-in, whichever is longer.
 const MOVE_DAYS: i64 = 30
 const MOVES: i64 = 4
 pub const PAGE: u64 = 50
@@ -305,9 +306,11 @@ fn take_place(r: Record, mac: str, label: str, by: By, now: i64) needs { sql.Db 
     if !offline {
         // A Mac that was left goes on working until its next check-in, or for good if it has none.
         // Without a limit, one place would be enough for any number of them.
-        let since = if r.check_in_days is .None { 0 } else { now - MOVE_DAYS * DAY }
+        // Two days more, because a license goes on until its last day is over everywhere.
+        let window = if r.check_in_days is .Some(days) { std.num.max(MOVE_DAYS, days + 2) } else { now / DAY }
+        let since = now - window * DAY
         let moves = sql"SELECT count(*) FROM events WHERE license = ${r.id} AND activation = 1 AND at > $since".scalar<i64>()?
-        if moves >= r.max_devices + MOVES { fail denied(403, "too_many_moves", "This license was moved to other Macs too often. ${if since == 0 { "Contact" } else { "Try again in a few days, or contact" }} whoever you got it from.") }
+        if moves >= r.max_devices + MOVES { fail denied(403, "too_many_moves", "This license was moved to other Macs too often. ${if window > MOVE_DAYS + 2 { "Contact" } else { "Try again in a few days, or contact" }} whoever you got it from.") }
     }
     let _ = sql"INSERT INTO devices(license, mac, label, activated, last_seen, offline) VALUES(${r.id}, $mac, $label, $now, $now, $offline)".exec()?
     let text = if offline { "License made for $label, which works offline" } else { "Activated on $label" }
