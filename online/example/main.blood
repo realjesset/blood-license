@@ -1,0 +1,43 @@
+namespace online_example
+
+/// `online-example` says whether it is licensed, `online-example activate KEY` uses a license key,
+/// and `online-example deactivate` frees this Mac's place.
+pub fn main() -> u8 {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
+        try { run(std.os.args())? } catch {
+            license.CryptoFailed { what } => failed("macOS failed at $what.")
+            std.sys.IoError { kind, path } => failed("${kind.message()}: $path")
+        }
+    } }
+}
+
+fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { license.CryptoFailed, std.sys.IoError } {
+    let data = std.path.join(std.sys.home_dir() ?? ".", "Library/Application Support/Blood License Online Example")
+    let desk = license.Desk.new(std.sys.Env.var_non_empty("EXAMPLE_DATA") ?? data, license.Trust.new(LICENSE_KEY, REVOKED))
+    let server = license.online.Server { address: std.sys.Env.var_non_empty("EXAMPLE_SERVER") ?? "http://127.0.0.1:4180", product: "example" }
+    let _: Option<str> = try desk.mac_code()
+
+    let outcome: Option<license.online.Outcome> = if args.len() == 2 && args[0] == "activate" {
+        .Some(license.online.activate(desk, server, args[1], "Example Mac")?)
+    } else if args == ["deactivate"] {
+        .Some(license.online.deactivate(desk, server)?)
+    } else {
+        license.online.check_in(desk, server, "Example Mac")?
+    }
+    if outcome is .Some(o) {
+        match o {
+            .Refused { message, .. } => std.sys.Stdio.eprintln(message)
+            .Unreachable => std.sys.Stdio.eprintln("The license server can't be reached. Check the internet connection and try again.")
+            .Answered(_) => {}
+        }
+    }
+    // Whatever the server said, the license on this Mac decides.
+    let state = desk.check()
+    std.sys.Stdio.eprintln(state.message())
+    if state is .Valid(_) { 0 } else { 1 }
+}
+
+priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(why)
+    1
+}

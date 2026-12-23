@@ -1,0 +1,103 @@
+namespace license.online
+
+const CURL: str = "/usr/bin/curl"
+const KEY_FILE: str = "license-key"
+const DAY: i64 = 86_400
+const PRIVATE: u32 = 384 // 0o600
+/// How long before the last day of a check-in the app starts to ask for the next one.
+const EARLY: i64 = 7
+
+/// Which server, and which of its products this app is.
+pub struct Server {
+    /// Such as https://licenses.example.com.
+    pub address: str
+    pub product: str
+}
+
+pub enum Outcome {
+    /// What the license that came back says. Anything but `.Valid` means that the app trusts another
+    /// server than this one.
+    Answered { state: license.State }
+    /// The server said no, and why, in words for the user. `code` is one of those in the API guide.
+    Refused { code: str, message: str }
+    /// No connection, or an answer that makes no sense. Try again later.
+    Unreachable
+}
+
+@derive(std.Json) struct Ask { product: str, key: str, mac: str, label: str }
+@derive(std.Json) struct Yes { license: str }
+@derive(std.Json) struct No { code: str, message: str }
+
+/// Asks for a license with the key that the user typed, and keeps both if it works. `label` is what
+/// the seller sees, such as the name of the Mac. It can take ten seconds, so not while drawing.
+pub fn activate(desk: license.Desk, server: Server, key: str, label: str) -> Outcome needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
+    let mac = desk.mac_code()?
+    let answer = send(desk, server, "/v1/activate", std.json.encode(Ask { product: server.product.clone(), key: key.clone(), mac, label: label.clone() }))?
+    let .Some((status, body)) = answer else { return .Unreachable }
+    if status == 200 {
+        let .Ok(yes) = (try std.json.decode<Yes>(body)) else { return .Unreachable }
+        let state = desk.install(yes.license)?
+        if state is .Valid(_) { std.sys.Fs.write_atomic(desk.file(KEY_FILE), std.bytes.of_str(key.trim()))? }
+        return .Answered(state)
+    }
+    refusal(body)
+}
+
+/// Checks in again if it is nearly time, and does nothing otherwise. Call it when the app starts and
+/// once a day. Until the last day has passed, the app works whatever comes of it.
+pub fn check_in(desk: license.Desk, server: Server, label: str) -> Option<Outcome> needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
+    let due = match desk.check() {
+        .CheckInDue => true
+        .Valid(l) => l.check_in && (l.last_day ?? 0) - std.sys.Clock.wall().ns / 1_000_000_000 / DAY < EARLY
+        // The seller may have moved the last day, or allowed it again.
+        .Expired(_) | .Revoked => true
+        _ => false
+    }
+    if !due { return .None }
+    let key = std.sys.Fs.read_text(desk.file(KEY_FILE)) catch { std.sys.IoError { .. } | std.Malformed { .. } => return .None }
+    .Some(activate(desk, server, key, label)?)
+}
+
+/// Frees this Mac's place, so that the license can be used on another. The app stops working here.
+pub fn deactivate(desk: license.Desk, server: Server) -> Outcome needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
+    let key = std.sys.Fs.read_text(desk.file(KEY_FILE)) catch { std.sys.IoError { .. } | std.Malformed { .. } => return .Refused { code: "no_key", message: "This Mac wasn't activated with a license key." } }
+    let mac = desk.mac_code()?
+    let answer = send(desk, server, "/v1/deactivate", std.json.encode(Ask { product: server.product.clone(), key, mac, label: "" }))?
+    let .Some((status, body)) = answer else { return .Unreachable }
+    if status != 200 { return refusal(body) }
+    desk.remove_license()?
+    std.sys.Fs.remove(desk.file(KEY_FILE))?
+    .Answered(.Missing)
+}
+
+priv fn refusal(body: str) -> Outcome {
+    let no: Option<No> = try std.json.decode<No>(body)
+    if move no is .Some(n) { .Refused { code: n.code.clone(), message: n.message.clone() } } else { .Unreachable }
+}
+
+/// The status and the body. What is sent goes through a file that only the user can read, because
+/// everyone on this Mac can see what a program is started with.
+priv fn send(desk: license.Desk, server: Server, path: str, body: str) -> Option<(u64, str)> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let file = desk.file("request-${std.sys.Clock.wall().ns}")
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .CreateNew, PRIVATE)?
+    defer std.sys.Fs.remove(file)?
+    {
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.bytes.of_str(body))?
+    }
+    // `-q` first, so that nobody's own settings for curl get in the way.
+    let command = std.sys.command(CURL)
+    let protocol = if server.address.starts_with("https://") { "=https" } else { "=http" }
+    for a in ["-q", "--silent", "--max-time", "10", "--proto", protocol, "--header", "Content-Type: application/json", "--data-binary", "@$file", "--write-out", "\n%{http_code}", "${server.address}$path"] {
+        std.sys.arg(mut command, a)
+    }
+    let out = std.sys.Process.run_status(command) catch { std.sys.IoError { .. } => return .None }
+    // The status is the last line.
+    let lines = out.stdout.split("\n")
+    let last = lines.len() - 1
+    let status: Option<u64> = try std.num.parse_u64(lines[last])
+    let .Some(code) = status else { return .None }
+    if code == 0 { return .None }
+    let answer = std.text.from_utf8_lossy(out.stdout[0..out.stdout.len() - lines[last].len() - 1])
+    .Some((code, move answer))
+}

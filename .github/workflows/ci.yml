@@ -21,3 +21,35 @@ jobs:
       - run: blood build issuer.main -o build/issuer
       - run: blood build example.main -o build/example
       - run: sh -n tools/install.sh
+      - run: OPENSSL="$(brew --prefix openssl@3)" tools/interop/run.sh
+      - run: tools/e2e.sh
+  linux:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Blood
+        run: |
+          sudo apt-get update && sudo apt-get install -y libssl-dev
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/v0.0.20/tools/install/install.sh -o /tmp/install.sh
+          sh /tmp/install.sh --version 0.0.20
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood test server
+      - run: blood build server.main -o build/server
+      - run: tools/smoke.sh build/server
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: docker build -f deploy/Dockerfile -t blood-license-server .
+      - run: |
+          docker run -d --name server -p 127.0.0.1:4180:4180 -v data:/var/lib/blood-license blood-license-server
+          for i in $(seq 20); do curl -fs http://127.0.0.1:4180/health && break; sleep 0.5; done
+          docker logs server
+          docker restart server && sleep 2 && curl -fs http://127.0.0.1:4180/health
+          test "$(docker logs server 2>&1 | grep -c password)" = 1

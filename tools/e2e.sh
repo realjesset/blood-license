@@ -1,0 +1,44 @@
+#!/bin/sh
+# A customer's whole story, on a Mac: a server, an app that trusts it, and a license key.
+set -eu
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+mkfifo "$work/hold"
+KEEP="$work"; export KEEP
+blood build server.main -o "$work/server" > /dev/null
+tools/smoke.sh "$work/server" < "$work/hold" > "$work/smoke.log" 2>&1 &
+smoke=$!
+exec 3> "$work/hold"
+cp online/example/trust.blood "$work/trust.before"
+trap 'cp "$work/trust.before" online/example/trust.blood; exec 3>&-; wait $smoke 2>/dev/null || true; rm -rf "$work"' EXIT
+fail() { echo "FAILED: $*" >&2; cat "$work/smoke.log" >&2; exit 1; }
+for _ in $(seq 60); do [ -f "$work/ready" ] && break; sleep 0.25; done
+[ -f "$work/ready" ] || fail "the server didn't get ready"
+
+at=http://127.0.0.1:4197
+key=$(sed 's/.*"key":"\([^"]*\)".*/\1/' "$work/license.json")
+id=$(sed 's/.*"id":"\([^"]*\)".*/\1/' "$work/license.json")
+seller() { curl -fs -H "Authorization: Bearer $(cat "$work/token")" "$@" > /dev/null; }
+cp "$work/trust.blood" online/example/trust.blood
+blood build online_example.main -o "$work/app" > /dev/null
+app() { mac=$1; shift; EXAMPLE_DATA="$work/$mac" EXAMPLE_SERVER="${server:-$at}" "$work/app" "$@" 2>&1; }
+says() { want=$1; shift; got=$("$@" || true); echo "$got" | grep -q "$want" || fail "expected '$want', got '$got'"; }
+
+says "needs a license" app one
+says "isn't right" app one activate AAAAA-BBBBB-CCCCC-DDDDD-EEEEE
+says "Licensed to Smoke" app one activate "$(echo "$key" | tr 'A-Z-' 'a-z ')"
+says "Licensed to Smoke" app one
+says "already used on another Mac" app two activate "$key"
+# Without the server it goes on working.
+says "Licensed to Smoke" env server=http://127.0.0.1:9 sh -c 'EXAMPLE_DATA="$0/one" EXAMPLE_SERVER=$server "$0/app"' "$work"
+server=http://127.0.0.1:9 says "can't be reached" app two activate "$key"
+unset server
+says "needs a license" app one deactivate
+says "Licensed to Smoke" app two activate "$key"
+seller -d '{}' "$at/v1/licenses/$id/suspend"
+says "suspended" app two activate "$key"
+says "Licensed to Smoke" app two
+seller -d '{}' "$at/v1/licenses/$id/allow"
+says "Licensed to Smoke" app two activate "$key"
+[ -z "$(find "$work/one" "$work/two" -name 'request-*')" ] || fail "a request was left behind"
+echo "e2e: ok"
