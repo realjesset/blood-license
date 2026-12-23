@@ -29,10 +29,11 @@ pub fn migrations() -> Vec<sql.Migration> {
                 suspended INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, reference TEXT NOT NULL);
             CREATE INDEX licenses_by_product ON licenses(product);
             CREATE INDEX licenses_by_reference ON licenses(reference);
+            CREATE TABLE serials(mac TEXT PRIMARY KEY, serial INTEGER NOT NULL);
             CREATE TABLE revoked(product TEXT NOT NULL REFERENCES products(id), mac TEXT NOT NULL, PRIMARY KEY(product, mac));
             CREATE TABLE devices(
                 license TEXT NOT NULL REFERENCES licenses(id), mac TEXT NOT NULL, label TEXT NOT NULL,
-                activated INTEGER NOT NULL, last_seen INTEGER NOT NULL, offline INTEGER NOT NULL, serial INTEGER NOT NULL,
+                activated INTEGER NOT NULL, last_seen INTEGER NOT NULL, offline INTEGER NOT NULL,
                 PRIMARY KEY(license, mac));
             CREATE INDEX devices_by_mac ON devices(mac);
             CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, license TEXT NOT NULL, text TEXT NOT NULL, activation INTEGER NOT NULL DEFAULT 0);
@@ -238,10 +239,12 @@ pub fn activate_offline(id: str, mac: str, label: str) -> str needs { license.Cr
 /// Fine if it was done before: the first answer may not have arrived.
 pub fn deactivate(a: Activation) needs { sql.Db, std.sys.Clock } fails { Denied, sql.Error } {
     let id = license_with(a)?
-    let offline = sql"SELECT offline FROM devices WHERE license = $id AND mac = ${a.mac.trim()}".scalar_opt<bool>()? ?? false
+    let .Some(public) = license.read_mac_code(a.mac) else { fail denied(422, "bad_mac", "That isn't a complete Mac code. It starts with MAC-.") }
+    let mac = license.code_of(public)
+    let offline = sql"SELECT offline FROM devices WHERE license = $id AND mac = $mac".scalar_opt<bool>()? ?? false
     // Its license never runs out, so the place isn't the customer's to give away.
     if offline { fail denied(403, "offline_device", "This Mac has a license that works offline. Only whoever you got it from can free its place.") }
-    try { remove_device(id, a.mac.trim())? } catch {
+    try { remove_device(id, mac)? } catch {
         Denied { code, status, message } => if code != "unknown_device" { fail denied(status, code, message) }
         _ => ?
     }
@@ -271,10 +274,12 @@ fn issue(id: str, mac_text: str, label_text: str, by: By) -> str needs { license
         let unlock = license.Crypto.seal(public, secret(p.content)) catch {
             license.CryptoFailed { .. } => fail denied(422, "bad_mac", "That Mac code is damaged. Copy it again.")
         }
-        let last = sql"SELECT max(serial) FROM devices WHERE mac = $mac".scalar_opt<i64>()? ?? 0
+        // Kept apart from the places, because the Mac remembers it too, also after it was removed.
+        let last = sql"SELECT serial FROM serials WHERE mac = $mac".scalar_opt<i64>()? ?? 0
         let serial = std.num.max(now, last + 1)
-        let known = sql"UPDATE devices SET last_seen = $now, label = $label, offline = $offline, serial = $serial WHERE license = $id AND mac = $mac".exec()?
-        if known == 0 { take_place(r, mac, label, by, now, serial)? }
+        note_serial(mac, serial)?
+        let known = sql"UPDATE devices SET last_seen = $now, label = $label, offline = max(offline, $offline) WHERE license = $id AND mac = $mac".exec()?
+        if known == 0 { take_place(r, mac, label, by, now)? }
 
         let check_in: Option<i64> = if offline { .None } else if r.check_in_days is .Some(days) { .Some(now / DAY + days) } else { .None }
         // Whichever comes first is the last day this file works.
@@ -287,8 +292,12 @@ fn issue(id: str, mac_text: str, label_text: str, by: By) -> str needs { license
     } })?
 }
 
+fn note_serial(mac: str, serial: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO serials(mac, serial) VALUES($mac, $serial) ON CONFLICT(mac) DO UPDATE SET serial = max(serial, $serial)".exec()?
+}
+
 /// Adds a Mac to the license, if there is room for it.
-fn take_place(r: Record, mac: str, label: str, by: By, now: i64, serial: i64) needs { sql.Db } fails { Denied, sql.Error } {
+fn take_place(r: Record, mac: str, label: str, by: By, now: i64) needs { sql.Db } fails { Denied, sql.Error } {
     if by is .App { fail denied(403, "removed", "This Mac was removed from the license. Enter the license key again to use it here.") }
     let used = sql"SELECT count(*) FROM devices WHERE license = ${r.id}".scalar<i64>()?
     if used >= r.max_devices { fail denied(403, "too_many_devices", if r.max_devices == 1 { "This license is already used on another Mac." } else { "This license is already used on ${r.max_devices} Macs." }) }
@@ -298,9 +307,9 @@ fn take_place(r: Record, mac: str, label: str, by: By, now: i64, serial: i64) ne
         // Without a limit, one place would be enough for any number of them.
         let since = if r.check_in_days is .None { 0 } else { now - MOVE_DAYS * DAY }
         let moves = sql"SELECT count(*) FROM events WHERE license = ${r.id} AND activation = 1 AND at > $since".scalar<i64>()?
-        if moves >= r.max_devices + MOVES { fail denied(403, "too_many_moves", "This license was moved to other Macs too often. Try again in a few days, or contact whoever you got it from.") }
+        if moves >= r.max_devices + MOVES { fail denied(403, "too_many_moves", "This license was moved to other Macs too often. ${if since == 0 { "Contact" } else { "Try again in a few days, or contact" }} whoever you got it from.") }
     }
-    let _ = sql"INSERT INTO devices(license, mac, label, activated, last_seen, offline, serial) VALUES(${r.id}, $mac, $label, $now, $now, $offline, $serial)".exec()?
+    let _ = sql"INSERT INTO devices(license, mac, label, activated, last_seen, offline) VALUES(${r.id}, $mac, $label, $now, $now, $offline)".exec()?
     let text = if offline { "License made for $label, which works offline" } else { "Activated on $label" }
     let _ = sql"INSERT INTO events(at, license, text, activation) VALUES($now, ${r.id}, $text, ${!offline})".exec()?
 }

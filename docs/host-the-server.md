@@ -107,12 +107,12 @@ Stop the server before copying the folder, so that the copy is complete. Keep th
 ```sh
 # Docker, from the deploy folder
 docker compose stop server
-docker compose cp server:/var/lib/blood-license ~/blood-license-backup-$(date +%F)
+docker compose cp server:/var/lib/blood-license ~/blood-license-backup-$(date +%F-%H%M)
 docker compose start server
 
 # Linux service
 sudo systemctl stop blood-license-server
-sudo cp -a /var/lib/blood-license ~/blood-license-backup-$(date +%F)
+sudo cp -a /var/lib/blood-license ~/blood-license-backup-$(date +%F-%H%M)
 sudo systemctl start blood-license-server
 ```
 
@@ -121,17 +121,16 @@ It is away for a second or two. Apps don't notice, because they only check in no
 ```sh
 # Docker, from the deploy folder. It takes over the files when it starts.
 docker compose stop server
-docker compose cp ~/blood-license-backup-2027-01-31/. server:/var/lib/blood-license
-docker compose start server
+docker compose cp server:/var/lib/blood-license ~/blood-license-before
+docker compose cp ~/blood-license-backup-2027-01-31-0900/. server:/var/lib/blood-license && docker compose start server
 
 # Linux service
 sudo systemctl stop blood-license-server
-sudo rm -r /var/lib/blood-license
-sudo cp -a ~/blood-license-backup-2027-01-31 /var/lib/blood-license
-sudo systemctl start blood-license-server
+sudo mv /var/lib/blood-license /var/lib/blood-license-before
+sudo cp -a ~/blood-license-backup-2027-01-31-0900 /var/lib/blood-license && sudo systemctl start blood-license-server
 ```
 
-Try that once before you need it. Macs that were activated after the backup have to enter their key again.
+Try that once before you need it. Macs that were activated after the backup have to enter their key again. A backup also brings back the password and API tokens of its time, so make a new password right away and remove the tokens you don't use. Delete what was there before once everything works.
 
 ## Everyday things
 

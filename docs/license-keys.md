@@ -15,7 +15,7 @@ sequenceDiagram
 
 - **Check-in days** say how long the app works without reaching the server. Suspending a license takes that long to reach every Mac, and up to a day and a half more, so that nobody is cut off by a time zone. A change of the days counts from the next check-in. Without check-in days it never has to go online again, and suspending can't reach it.
 - **Customers who can't go online** send you their Mac code, and you make a license for it on the page of their license key.
-- **Moving to another Mac** frees the place at once, but the old Mac can go on until its days are over. So that one place isn't enough for any number of Macs, a license can take on as many new Macs in 30 days as it has places, and four more. Without check-in days, that is for good. You can always add one yourself on its page.
+- **Moving to another Mac** frees the place at once, but the old Mac can go on until its days are over. So that one place isn't enough for any number of Macs, a license can be activated on as many Macs in 30 days as it has places, and four times more. A Mac that comes back after it was removed counts again. Without check-in days, that is for good. You can always add one yourself on its page.
 - **Features** are words such as `pro`. Your app asks `license.has("pro")`.
 
 ## In your app

@@ -52,7 +52,8 @@ jobs:
           mkdir -p deploy/backup-1 && touch deploy/backup-1/server.db deploy/.env keys.json
           printf 'FROM scratch\nCOPY . /\n' | docker build -q -t context -f - .
           docker create --name context context x && docker export context | tar -t > /tmp/files
-          ! grep -E 'backup-1/|server\.db|\.env$|keys\.json' /tmp/files
+          if grep -E 'backup-1/|server\.db|\.env$|keys\.json' /tmp/files; then exit 1; fi
+          grep -q server/main.blood /tmp/files
           rm -r deploy/backup-1 deploy/.env keys.json
       - run: |
           docker run -d --name server -p 127.0.0.1:4180:4180 -v data:/var/lib/blood-license blood-license-server
@@ -60,8 +61,8 @@ jobs:
           password=$(docker exec server blood-license-server password 2>&1 | sed -n 's/.*password is //p')
           test -n "$password"
           test "$(curl -s -o /dev/null -w '%{http_code}' --data-urlencode "password=$password" http://127.0.0.1:4180/login)" = 303
-          ! docker logs server 2>&1 | grep -F "$password"
-          test "$(docker exec server ps -o user= -p 1 2>/dev/null || docker top server -eo uid | tail -1 | tr -d ' ')" != root
+          if docker logs server 2>&1 | grep -F "$password"; then exit 1; fi
+          test "$(docker exec server stat -c %u /proc/1)" = 10001
           test -z "$(docker exec server find /var/lib/blood-license ! -user license)"
           docker restart server && sleep 2 && curl -fs http://127.0.0.1:4180/health
       - name: A disk that belongs to root

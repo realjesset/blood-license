@@ -2,6 +2,8 @@ namespace license.online
 
 const CURL: str = "/usr/bin/curl"
 const KEY_FILE: str = "license-key"
+/// A key whose license may not be installed yet, because the app was stopped in between.
+const NEW_KEY_FILE: str = "license-key.next"
 const REQUEST_FILE: str = "request"
 const LOCK_FILE: str = "online.lock"
 /// More than any license needs, in bytes.
@@ -35,6 +37,8 @@ pub enum Outcome {
 /// Asks for a license with the key that the user typed, and keeps both if it works. `label` is what
 /// the seller sees, such as the name of the Mac. It can take ten seconds, so not while drawing.
 pub fn activate(desk: license.Desk, server: Server, key: str, label: str) -> Outcome needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
+    let turn = wait_for_turn(desk)?
+    defer std.sys.Fs.close_quiet(move turn)
     ask(desk, server, key, label, false)?
 }
 
@@ -44,18 +48,26 @@ priv fn ask(desk: license.Desk, server: Server, key: str, label: str, check_in: 
     let .Some((status, body)) = answer else { return .Unreachable }
     if status != 200 { return refusal(body) }
     let .Ok(yes) = (try std.json.decode<Yes>(body)) else { return .Unreachable }
-    // The key first. If the app is stopped in between, the next check-in gets the license for it.
-    let before = saved_key(desk)
-    write_private(desk, KEY_FILE, key.trim())?
+    // Until the license is in place, the next check-in goes on from here.
+    write_private(desk, NEW_KEY_FILE, key.trim())?
     let state = desk.install(yes.license)?
-    if !(state is .Valid(_)) {
-        if before is .Some(old) { write_private(desk, KEY_FILE, old)? } else { std.sys.Fs.remove(desk.file(KEY_FILE))? }
-    }
+    if state is .Valid(_) { std.sys.Fs.rename(desk.file(NEW_KEY_FILE), desk.file(KEY_FILE))? } else { std.sys.Fs.remove(desk.file(NEW_KEY_FILE))? }
     .Answered(state)
 }
 
-priv fn saved_key(desk: license.Desk) -> Option<str> needs { std.sys.Fs } {
-    try { .Some(std.sys.Fs.read_text(desk.file(KEY_FILE))?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
+/// One at a time, from the first look at the files to the last change, so that what one part of the
+/// app does can't undo another. Close the result to let others in.
+priv fn wait_for_turn(desk: license.Desk) -> std.os.Fd needs { license.Crypto, std.sys.Clock, std.sys.Fs } fails { license.CryptoFailed, std.sys.IoError } {
+    // This also makes the folder.
+    let _ = desk.mac_code()?
+    let fd = std.sys.Fs.open(desk.file(LOCK_FILE), .ReadWriteCreate)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Exclusive)?
+    fd
+}
+
+priv fn saved_key(desk: license.Desk, name: str) -> Option<str> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.read_text(desk.file(name))?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
 }
 
 /// Replaces a file, and lets only the user read it.
@@ -75,6 +87,16 @@ priv fn write_private(desk: license.Desk, name: str, text: str) needs { std.sys.
 /// Checks in again if it is nearly time, and does nothing otherwise. Call it when the app starts and
 /// once a day. Until the last day has passed, the app works whatever comes of it.
 pub fn check_in(desk: license.Desk, server: Server, label: str) -> Option<Outcome> needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
+    // Without a key there is nothing to do, and no reason to make this Mac's.
+    if saved_key(desk, KEY_FILE) is .None && saved_key(desk, NEW_KEY_FILE) is .None { return .None }
+    let turn = wait_for_turn(desk)?
+    defer std.sys.Fs.close_quiet(move turn)
+    if saved_key(desk, NEW_KEY_FILE) is .Some(key) {
+        let outcome = ask(desk, server, key, label, true)?
+        // Then the license from before goes on as it was.
+        if outcome is .Refused { .. } { std.sys.Fs.remove(desk.file(NEW_KEY_FILE))? }
+        return .Some(move outcome)
+    }
     let due = match desk.check() {
         .CheckInDue => true
         .Valid(l) => l.check_in && (desk.days_left() ?? 0) < EARLY
@@ -83,13 +105,15 @@ pub fn check_in(desk: license.Desk, server: Server, label: str) -> Option<Outcom
         _ => false
     }
     if !due { return .None }
-    let .Some(key) = saved_key(desk) else { return .None }
+    let .Some(key) = saved_key(desk, KEY_FILE) else { return .None }
     .Some(ask(desk, server, key, label, true)?)
 }
 
 /// Frees this Mac's place, so that the license can be used on another. The app stops working here.
 pub fn deactivate(desk: license.Desk, server: Server) -> Outcome needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
-    let .Some(key) = saved_key(desk) else { return .Refused { code: "no_key", message: "This Mac wasn't activated with a license key." } }
+    let turn = wait_for_turn(desk)?
+    defer std.sys.Fs.close_quiet(move turn)
+    let .Some(key) = saved_key(desk, KEY_FILE) else { return .Refused { code: "no_key", message: "This Mac wasn't activated with a license key." } }
     let mac = desk.mac_code()?
     let answer = send(desk, server, "/v1/deactivate", std.json.encode(Ask { product: server.product.clone(), key, mac, label: "" }))?
     let .Some((status, body)) = answer else { return .Unreachable }
@@ -110,10 +134,6 @@ priv fn refusal(body: str) -> Outcome {
 /// The status and the body. What is sent goes through a file that only the user can read, because
 /// everyone on this Mac can see what a program is started with.
 priv fn send(desk: license.Desk, server: Server, path: str, body: str) -> Option<(u64, str)> needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    // One at a time, so that one file is enough and none is left behind for good.
-    let lock = std.sys.Fs.open(desk.file(LOCK_FILE), .ReadWriteCreate)?
-    defer std.sys.Fs.close_quiet(move lock)
-    std.sys.Fs.lock(lock, .Exclusive)?
     let file = desk.file(REQUEST_FILE)
     write_private(desk, REQUEST_FILE, body)?
     defer std.sys.Fs.remove(file)?

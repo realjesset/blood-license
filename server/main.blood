@@ -38,7 +38,11 @@ priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
 
 /// Has every change on the disk before anyone is told about it. The database wouldn't by itself, and
 /// forgets it when it has to open its file again, so this is said before every change.
-fn keep_commits() needs { sql.sqlite.Sqlite } fails { sql.Error } { sql.sqlite.Sqlite.pragma_exec("synchronous = FULL")? }
+fn keep_commits() needs { sql.sqlite.Sqlite } fails { sql.Error } {
+    sql.sqlite.Sqlite.pragma_exec("synchronous = FULL")?
+    // macOS otherwise only promises the order. Other systems ignore it.
+    sql.sqlite.Sqlite.pragma_exec("fullfsync = ON")?
+}
 
 fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio } fails { Denied, license.CryptoFailed, sql.Error, std.sys.IoError } {
     let does = args.get_cloned(0) ?? ""
@@ -50,13 +54,25 @@ fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env,
     if !std.sys.Fs.exists(data)? { std.sys.Fs.create_dir_mode(data, PRIVATE)? }
     if std.sys.Fs.stat(data)?.mode % 64 != 0 { fail denied(500, "open_folder", "Others on this computer may read $data, and it holds your secret keys. Run: chmod 700 '$data'") }
 
+    // Before anything touches the database, which a newer version may change.
+    let running = std.sys.Fs.open(std.path.join(data, "server.lock"), .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move running)
+    if does == "serve" {
+        try { std.sys.Fs.lock(running, .ExclusiveNonBlocking)? } catch {
+            std.sys.IoError { kind, path } => if kind is .WouldBlock { fail denied(500, "running", "A server with the database in $data is already running.") } else { fail std.sys.io(kind, path) }
+        }
+    }
+    let setup = std.sys.Fs.open(std.path.join(data, "setup.lock"), .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move setup)
+    std.sys.Fs.lock(setup, .Exclusive)?
     provide { sql.sqlite.Open(std.path.join(data, DATABASE), sql.sqlite.OpenOptions {}) } {
         keep_commits()?
         let _ = sql.migrate(migrations())?
+        std.sys.Fs.lock(setup, .Unlock)?
         match does {
             "password" => std.sys.Stdio.eprintln("The new password is ${new_password()?}\nEveryone is logged out. API tokens still work: remove those you don't know on the settings page.")
             "import" => std.sys.Stdio.eprintln("Added ${import_product(args[1], args[2])?}. Its licenses from before stay as they are.")
-            _ => serve(data)?
+            _ => serve()?
         }
     }
     0
@@ -77,6 +93,10 @@ fn import_product(name: str, folder: str) -> str needs { license.Crypto, sql.Db,
     sql.tx_write(|mut tx: sql.Tx| -> str { provide { sql.InTx(tx.id()) } {
         let id = add_product_with(name, keys.signing, keys.content)?
         for e in ledger.entries {
+            // What was signed counts, so that a damaged list can't let a revoked Mac back in.
+            let signed = license.read(e.text, license.public_half(secret(keys.signing)))
+            if !(signed is .Some(l) && l.mac == e.license.mac) { fail denied(500, "bad_import", "The list of licenses in $folder is damaged, or belongs to other keys. Use your backup.") }
+            note_serial(e.license.mac, e.license.serial)?
             if e.revoked { let _ = sql"INSERT INTO revoked(product, mac) VALUES($id, ${e.license.mac}) ON CONFLICT DO NOTHING".exec()? }
         }
         id
@@ -100,16 +120,11 @@ fn work(signing: Vec<u8>, content: Vec<u8>) -> bool needs { license.Crypto } {
     } catch { license.CryptoFailed { .. } => false }
 }
 
-fn serve(data: str) needs { license.Crypto, sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio } fails { Denied, license.CryptoFailed, sql.Error, std.sys.IoError } {
+fn serve() needs { license.Crypto, sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio } fails { Denied, license.CryptoFailed, sql.Error, std.sys.IoError } {
     let listen = std.sys.Env.var_non_empty("BLOOD_LICENSE_LISTEN") ?? "127.0.0.1:4180"
     let .Some((ip, port)) = read_listen(listen) else { fail denied(500, "bad_listen", "BLOOD_LICENSE_LISTEN has to look like 127.0.0.1:4180, not $listen.") }
     let address = std.sys.Env.var_non_empty("BLOOD_LICENSE_ADDRESS") ?? "http://$listen"
     if address.ends_with("/") || !(address.starts_with("https://") || address.starts_with("http://")) { fail denied(500, "bad_address", "BLOOD_LICENSE_ADDRESS has to look like https://licenses.example.com, not $address.") }
-    let lock = std.sys.Fs.open(std.path.join(data, "server.lock"), .ReadWriteCreate)?
-    defer std.sys.Fs.close_quiet(move lock)
-    try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)? } catch {
-        std.sys.IoError { kind, path } => if kind is .WouldBlock { fail denied(500, "running", "A server with the database in $data is already running.") } else { fail std.sys.io(kind, path) }
-    }
     // Not made here, because what a server prints ends up in logs.
     if !has_password()? { std.sys.Stdio.eprintln("There is no password for the web page yet. Make one with: blood-license-server password") }
 

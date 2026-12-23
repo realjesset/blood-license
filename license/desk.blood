@@ -173,7 +173,8 @@ pub fn Desk.days_left(d: Desk) -> Option<i64> needs { Crypto, std.sys.Clock, std
     let .Valid(l) = d.check() else { return .None }
     let .Some(day) = l.last_day else { return .None }
     let .Some(k) = d.key() else { return .None }
-    .Some(day - reached(now_s(), k.times) / DAY)
+    // The last day goes on until it is over everywhere.
+    .Some(std.num.max(day - reached(now_s(), k.times) / DAY, 0))
 }
 
 /// Another program of the app may have made a new key or noted a later time in the meantime.

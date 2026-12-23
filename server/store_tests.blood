@@ -93,8 +93,12 @@ test "a Mac that was removed can't come back by itself" {
         let check_in = Activation { check_in: true, ..a.clone() }
         assert code(check_in) == "removed" && devices(r.id)?.is_empty()
         assert code(a) == "" && code(check_in) == ""
+        let before = read_back(activate(a)?)?.serial
         remove_device(r.id, a.mac)?
         assert code(check_in) == "removed"
+        // The Mac remembers the highest number it saw, also when this clock was ahead then.
+        assert provide { At(NOW - 40 * DAY) } { read_back(activate(a)?)? }.serial > before
+        remove_device(r.id, a.mac)?
         assert code(a) == "" && code(ask(r, mac()?)) == ""
         // Fewer places than Macs can't be.
         let refused = try { change_license(r.id, Draft { name: "A" })?; false } catch { Denied { code, .. } => code == "bad_max_devices", _ => ? }
@@ -127,11 +131,15 @@ test "Macs that were revoked before stay revoked" {
         std.sys.Fs.write_atomic(std.path.join(dir.path(), "keys.json"), std.bytes.of_str(std.json.encode(KeysFile { signing: good.clone(), content: good.clone() })))?
         let early: Option<str> = try import_product("App", dir.path())
         assert early is .None
-        std.sys.Fs.write_atomic(std.path.join(dir.path(), "licenses.json"), std.bytes.of_str(std.json.encode(LedgerFile { entries: [LedgerEntry { license: move l, text: "", revoked: true }] })))?
+        std.sys.Fs.write_atomic(std.path.join(dir.path(), "licenses.json"), std.bytes.of_str(std.json.encode(LedgerFile { entries: [LedgerEntry { license: l.clone(), text: l.to_text(secret(good))?, revoked: true }] })))?
         let id = import_product("App", dir.path())?
         assert trust_file(product(id)?, "app")?.contains("REVOKED: [str; 1] = [\"$bad\"]")
         let r = record(add_license(Draft { product: id, name: "A" })?)?
         assert code(ask(r, bad)) == "suspended"
+        // A list that says something else than what was signed.
+        std.sys.Fs.write_atomic(std.path.join(dir.path(), "licenses.json"), std.bytes.of_str(std.json.encode(LedgerFile { entries: [LedgerEntry { license: license.License { mac: mac()?, ..l.clone() }, text: l.to_text(secret(good))?, revoked: true }] })))?
+        let changed: Option<str> = try import_product("Third", dir.path())
+        assert changed is .None
         // The right length isn't enough.
         std.sys.Fs.write_atomic(std.path.join(dir.path(), "keys.json"), std.bytes.of_str(std.json.encode(KeysFile { signing: license.encoded([7u8; 97]), content: good.clone() })))?
         let damaged: Option<str> = try import_product("Other", dir.path())
@@ -175,6 +183,8 @@ test "a license made by hand has no check-ins, and one that ends first says so" 
         let gives_away = ask(record(id)?, devices(id)?[0].mac)
         let refused = try { deactivate(gives_away)?; false } catch { Denied { code, .. } => code == "offline_device", _ => ? }
         assert refused && devices(id)?.len() == 1
+        // Nor by using the key on that Mac first.
+        assert code(gives_away) == "" && devices(id)?[0].offline
 
         let soon = NOW / DAY + 3
         change_license(id, Draft { name: "A", max_devices: "9", last_day: license.day_text(soon) })?
