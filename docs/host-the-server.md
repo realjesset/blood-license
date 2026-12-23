@@ -121,16 +121,20 @@ It is away for a second or two. Apps don't notice, because they only check in no
 ```sh
 # Docker, from the deploy folder. It takes over the files when it starts.
 docker compose stop server
-docker compose cp server:/var/lib/blood-license ~/blood-license-before
-docker compose cp ~/blood-license-backup-2027-01-31-0900/. server:/var/lib/blood-license && docker compose start server
+docker compose cp server:/var/lib/blood-license ~/blood-license-before &&
+  docker compose run --rm --no-deps --entrypoint sh server -c 'rm -rf /var/lib/blood-license/*' &&
+  docker compose cp ~/blood-license-backup-2027-01-31-0900/. server:/var/lib/blood-license &&
+  docker compose start server
 
 # Linux service
 sudo systemctl stop blood-license-server
 sudo mv /var/lib/blood-license /var/lib/blood-license-before
-sudo cp -a ~/blood-license-backup-2027-01-31-0900 /var/lib/blood-license && sudo systemctl start blood-license-server
+sudo cp -a ~/blood-license-backup-2027-01-31-0900 /var/lib/blood-license &&
+  sudo chown -R blood-license:blood-license /var/lib/blood-license &&
+  sudo systemctl start blood-license-server
 ```
 
-Try that once before you need it. Macs that were activated after the backup have to enter their key again. A backup also brings back the password and API tokens of its time, so make a new password right away and remove the tokens you don't use. Delete what was there before once everything works.
+Empty the folder first, as above: a file left from the newer database would damage the older one. Try all of it once before you need it. Macs that were activated after the backup have to enter their key again. A backup also brings back the password and API tokens of its time, so make a new password right away and remove the tokens you don't use. Delete what was there before once everything works.
 
 ## Everyday things
 

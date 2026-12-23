@@ -71,3 +71,26 @@ jobs:
           docker run -d --name other -p 127.0.0.1:4181:4180 -v /tmp/disk:/var/lib/blood-license blood-license-server
           for i in $(seq 20); do curl -fs http://127.0.0.1:4181/health && exit 0; sleep 0.5; done
           docker logs other; exit 1
+      - name: Back up and restore as the guide says
+        working-directory: deploy
+        env:
+          DOMAIN: localhost
+        run: |
+          docker compose up -d --build server && sleep 3
+          at() { echo "http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q server)"):4180"; }
+          password() { docker compose exec -T server blood-license-server password 2>&1 | sed -n 's/.*password is //p'; }
+          login() { curl -s -o /dev/null -w '%{http_code}' --data-urlencode "password=$1" "$(at)/login"; }
+          first=$(password)
+          test "$(login "$first")" = 303
+          docker compose stop server
+          docker compose cp server:/var/lib/blood-license /tmp/backup
+          docker compose start server && sleep 2
+          second=$(password)
+          test "$(login "$second")" = 303 && test "$(login "$first")" = 403
+          docker compose stop server
+          docker compose cp server:/var/lib/blood-license /tmp/before &&
+            docker compose run --rm --no-deps --entrypoint sh server -c 'rm -rf /var/lib/blood-license/*' &&
+            docker compose cp /tmp/backup/. server:/var/lib/blood-license &&
+            docker compose start server
+          sleep 2
+          test "$(login "$first")" = 303 && test "$(login "$second")" = 403
