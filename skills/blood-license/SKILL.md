@@ -66,21 +66,27 @@ provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
 } }
 ```
 
-**A command-line app** checks before it does anything else. Add `--license TEXT` for entering one, in the way the app handles its other options:
+**A command-line app** checks before it does anything else. Add `--license TEXT` for entering one and `--new-license-code`, which prints `desk.new_mac_code()?`, in the way the app handles its other options:
 
 ```blood
 /// Whether the app may run. `entered` is a license that the user just gave.
 fn is_licensed(entered: Option<str>) -> bool needs { license.Crypto, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { license.CryptoFailed, std.sys.IoError } {
     let desk = license_desk()
-    let code = desk.mac_code()?
+    // Fails when this Mac's key can't be used, and then the check says so.
+    let code: Option<str> = try desk.mac_code()
     let state = if entered is .Some(text) { desk.install(text)? } else { desk.check() }
     if state is .Valid(_) { return true }
-    std.sys.Stdio.eprintln("${state.message()}\nThis Mac's code: $code")
+    std.sys.Stdio.eprintln(state.message())
+    if state is .KeyUnusable {
+        std.sys.Stdio.eprintln("For a new code, use --new-license-code.")
+    } else if code is .Some(c) {
+        std.sys.Stdio.eprintln("This Mac's code: $c")
+    }
     false
 }
 ```
 
-**An app with a window** shows a license screen in place of its own view while `check` isn't `.Valid`. It needs `state.message()`, the Mac code with a button that copies it, a text field for the license, and a button that calls `desk.install(text)`. Follow how the app already does its fields, messages and slow work. Call `desk` where the app does its other file work, never while drawing.
+**An app with a window** shows a license screen in place of its own view while `check` isn't `.Valid`. It needs `state.message()`, the Mac code with a button that copies it, a text field for the license, a button that calls `desk.install(text)`, and only for `.KeyUnusable` a button that calls `desk.new_mac_code()`. Follow how the app already does its fields, messages and slow work. Call `desk` where the app does its other file work, never while drawing.
 
 Rules for both:
 
@@ -103,6 +109,6 @@ Use a throwaway folder, so that the real keys and the user's own data stay as th
 
 - What you changed, and what you saw in step 6.
 - To back up the folder from step 3. **If it is lost, they can't make licenses for this app again.**
-- To run `blood-license "APP NAME"` to make licenses, and `blood-license "APP NAME" export …` before each release, so that revoked licenses stop working in it.
+- To run `blood-license "APP NAME"` to make licenses, and `blood-license "APP NAME" export …` before each release, so that revoked Macs are refused by it.
 - That a license can't be revoked on a Mac before its last day unless the app is updated, so an end date is wise.
 - That someone with a license can still copy or change the app. If they need more, offer to [ship parts of it encrypted](https://github.com/realjesset/blood-license/blob/main/docs/add-to-your-app.md#4-lock-your-programs-optional).

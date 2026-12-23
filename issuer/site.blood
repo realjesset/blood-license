@@ -35,11 +35,11 @@ pub layer Site(dir: str, product: str, token: str, host: str): http.App needs { 
         let ledger = try { office.ledger()? } catch {
             Refused { why } => {
                 problem = why
-                Ledger {}
+                Ledger { entries: [] }
             }
             std.sys.IoError { kind, path } => {
                 problem = "${kind.message()}: $path"
-                Ledger {}
+                Ledger { entries: [] }
             }
         }
         let now = std.sys.Clock.wall().ns / 1_000_000_000

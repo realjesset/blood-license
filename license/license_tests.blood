@@ -29,6 +29,7 @@ test "a license lasts to the end of its last day everywhere" {
 test "another Mac and a revoked license are refused" {
     assert judge(sample(.None), "MAC-b", 105 * DAY, []) is .OtherMac
     assert judge(sample(.None), "MAC-a", 105 * DAY, ["two", "one"]) is .Revoked
+    assert judge(sample(.None), "MAC-a", 105 * DAY, ["MAC-a"]) is .Revoked
 }
 
 test "a license reads back however it was pasted, and not once it is changed" {
@@ -124,6 +125,66 @@ test "turning back the clock doesn't bring a license back, however the file is e
     } }
 }
 
+/// A clock that says what the test wants.
+priv layer At(seconds: i64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: seconds * 1_000_000_000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+priv fn check_at(desk: Desk, seconds: i64) -> State needs { Crypto, std.sys.Fs } { provide { At(seconds) } { desk.check() } }
+
+test "a license that was seen to end stays ended, also minutes later" {
+    provide { std.sys.Host, Security } { provide { Crypto.System } {
+        let dir = std.r#test.TempDir.with_prefix("license")?
+        defer std.r#test.TempDir.close(move dir)?
+        let signing = Crypto.new_key()?
+        let desk = Desk.new(dir.path(), Trust { key: public_half(signing).to_vec() })
+        let last = now_s() / DAY + 10
+        let end = (last + 1) * DAY + TIME_ZONES
+        assert desk.install(issue(desk, signing, Crypto.new_key()?, "a", .Some(last), 0)?)? is .Valid(_)
+        assert check_at(desk, end - 1800) is .Valid(_)
+        assert check_at(desk, end + 10) is .Expired(_)
+        assert check_at(desk, end - 1800) is .Expired(_)
+    } }
+}
+
+test "a renewal that is entered while the clock is ahead still works once it is right" {
+    provide { std.sys.Host, Security } { provide { Crypto.System } {
+        let dir = std.r#test.TempDir.with_prefix("license")?
+        defer std.r#test.TempDir.close(move dir)?
+        let signing = Crypto.new_key()?
+        let desk = Desk.new(dir.path(), Trust { key: public_half(signing).to_vec() })
+        let today = now_s() / DAY
+        assert desk.install(issue(desk, signing, Crypto.new_key()?, "a", .Some(today + 10), 0)?)? is .Valid(_)
+        let ahead = now_s() + 2000 * DAY
+        assert check_at(desk, ahead) is .Expired(_)
+        let renewal = issue(desk, signing, Crypto.new_key()?, "b", .Some(today + 400), 60)?
+        assert (provide { At(ahead) } { desk.install(renewal)? }) is .Expired(_)
+        assert desk.install(renewal)? is .Valid(_)
+        assert desk.check() is .Valid(_)
+    } }
+}
+
+test "a note about the time never undoes a newer one or another key" {
+    provide { std.sys.Host, Security } { provide { Crypto.System } {
+        let dir = std.r#test.TempDir.with_prefix("license")?
+        defer std.r#test.TempDir.close(move dir)?
+        let desk = Desk.new(dir.path(), Trust { key: [] })
+        let _ = desk.mac_code()?
+        let .Some(old) = desk.key() else { fail NotFound {} }
+        desk.note(Note { key: encoded(old.handle), issued: 5, seen: 100 })?
+        desk.note(Note { key: encoded(old.handle), issued: 4, seen: 900 })?
+        desk.note(Note { key: encoded(old.handle), issued: 5, seen: 99 })?
+        let .Some(now) = desk.key() else { fail NotFound {} }
+        assert now.issued == 5 && now.seen == 100
+        let code = desk.new_mac_code()?
+        desk.note(Note { key: encoded(old.handle), issued: 9, seen: 9 })?
+        assert desk.mac_code()? == code
+    } }
+}
+
 test "a license without an end survives any clock" {
     provide { std.sys.Host, Security } { provide { Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("license")?
@@ -157,16 +218,24 @@ test "a key that can't be used is kept until the user asks for a new one" {
             std.sys.Fs.write_atomic(path, std.bytes.of_str(original))?
         }
         assert desk.check() is .Valid(_)
+        // A user without a license hears that the key is the problem, too.
+        std.sys.Fs.write_atomic(path, b"{")?
+        std.sys.Fs.remove(desk.path(LICENSE_FILE))?
+        assert desk.check() is .KeyUnusable
 
         assert desk.new_mac_code()? != code
         assert desk.check() is .OtherMac
-        assert std.sys.Fs.exists(desk.path(OLD_MAC_FILE))?
+        // The old key is kept, however often a new one is made.
+        let _ = desk.new_mac_code()?
+        assert [e.name.clone() for e in std.sys.Fs.list(dir.path())? if e.name.ends_with(".old")].len() == 2
         assert desk.install(issue(desk, signing, Crypto.new_key()?, "b", .None, 0)?)? is .Valid(_)
     } }
 }
 
-priv fn stays_locked(d: Desk, app: str) -> bool needs { Crypto, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
-    try { d.unlock_programs(app, ["tool"])?; false } catch {
+priv fn stays_locked(d: Desk, app: str) -> bool needs { Crypto, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } { fails_to_unlock(d, app, ["tool"])? }
+
+priv fn fails_to_unlock(d: Desk, app: str, names: [str]) -> bool needs { Crypto, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    try { d.unlock_programs(app, names)?; false } catch {
         UnlockFailed { .. } => true
         std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
     }
@@ -214,18 +283,34 @@ test "locked programs open with a license and only then" {
         linked.remove_programs(folder)
         assert !std.sys.Fs.exists(folder)?
 
-        // Nothing is left when a program is missing.
-        assert (try { desk.unlock_programs(app, ["tool", "none"])?; false } catch { UnlockFailed { .. } => false, std.sys.IoError { .. } => true })
+        // Nothing is left when a program is damaged, missing or not a plain name.
         let programs = desk.path(PROGRAMS)
-        assert std.sys.Fs.list(programs)?.is_empty()
+        std.sys.Fs.write_atomic(std.path.join(app, "bad$LOCKED"), b"nonsense")?
+        for names in [["tool", "bad"], ["tool", "none"], ["none", "tool"], ["tool", "../tool"]] {
+            assert fails_to_unlock(desk, app, names)?
+            assert std.sys.Fs.list(programs)?.is_empty()
+        }
+        assert desk.unlock_programs(app, [])? is .None
+        // Something of the app's own is left alone.
+        let own = std.path.join(programs, "123")
+        std.sys.Fs.make_dir_all(own)?
+        desk.tidy_programs(app)
+        desk.remove_programs(own)
+        assert std.sys.Fs.exists(own)?
+
+        // Once revoked it opens nothing, though one that has ended still would.
+        let revoked = Desk.new(dir.join("data")?, Trust { key: public_half(signing).to_vec(), revoked: ["right"] })
+        assert stays_locked(revoked, app)?
+        note(desk, 90_000 * DAY)?
+        assert desk.unlock_programs(app, ["tool"])? is .Some(_)
 
         // Leading elsewhere, it must not empty that folder.
         std.sys.Fs.remove_tree(programs)?
-        std.sys.Fs.make_dir_all(dir.join("precious/123")?)?
+        std.sys.Fs.make_dir_all(dir.join("precious/run-1")?)?
         std.sys.Fs.symlink(dir.join("precious")?, programs)?
         desk.tidy_programs(app)
-        desk.remove_programs(dir.join("precious/123")?)
-        assert std.sys.Fs.exists(dir.join("precious/123")?)?
+        desk.remove_programs(dir.join("precious/run-1")?)
+        assert std.sys.Fs.exists(dir.join("precious/run-1")?)?
         assert stays_locked(desk, app)?
     } }
 }

@@ -24,7 +24,7 @@ Signatures are ECDSA with SHA-256. Encryption is ECIES with AES-GCM. All of it i
 No licensing can stop someone who controls the computer the app runs on. Know what is left:
 
 - **A customer with a license can copy your program out of memory or from the folder it runs in**, and remove the checks. That copy then works for others. Locking means they need a license to start with. It doesn't make it impossible.
-- **Putting back an older copy of the app's whole data folder** also puts back the time it held.
+- **Time can be held back by someone who works at it:** by putting back an older copy of the app's data folder, by making its file read-only, or by setting the clock back before every start and never using the app for an hour.
 - **Revoking doesn't reach an app that is already installed.** It counts for new licenses and your next release.
 - **The issuer can't tell whether a Mac code came from a Secure Enclave.** Someone who writes their own software can send you an ordinary key. Your app won't accept a license made for it, but their software can read the content key from it.
 - **Other programs of the same user** can change files in the app's folder, including unlocked programs while they run.
@@ -33,7 +33,7 @@ No licensing can stop someone who controls the computer the app runs on. Know wh
 
 - Apple hasn't documented the attribute (`toid`) that lets an app without entitlements keep a Secure Enclave key. If a macOS update removes it, customers need new licenses.
 - Blood is pre-alpha.
-- Version 0.1.0 was reviewed by three AI models, independently, and what they found was fixed. **No human security firm has audited it.**
+- Version 0.1.0 was reviewed by three AI models in several rounds, independently, and what they found was fixed. **No human security firm has audited it.**
 
 ## Report a problem
 

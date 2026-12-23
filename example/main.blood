@@ -9,19 +9,29 @@ pub fn main() -> u8 {
     } }
 }
 
-/// `example` says whether it is licensed, and `example LICENSE` takes a new license.
+/// `example` says whether it is licensed, `example LICENSE` takes a new license, and
+/// `example --new-code` gives this Mac a new code when its key can't be used any more.
 fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { license.CryptoFailed, std.sys.IoError } {
     let data = std.path.join(std.sys.home_dir() ?? ".", "Library/Application Support/Blood License Example")
     let desk = license.Desk.new(std.sys.Env.var_non_empty("EXAMPLE_DATA") ?? data, license.Trust.new(LICENSE_KEY, REVOKED))
-    // This makes the Mac's key the first time, so ask for it before anything else.
-    let code = desk.mac_code()?
+    if args == ["--new-code"] {
+        std.sys.Stdio.eprintln("This Mac's new code: ${desk.new_mac_code()?}")
+        return 0
+    }
+    // This makes the Mac's key the first time, so it goes before the check. It fails when the key
+    // can't be used, and the check says so.
+    let code: Option<str> = try desk.mac_code()
     let state = if args.is_empty() { desk.check() } else { desk.install(args[0])? }
     std.sys.Stdio.eprintln(state.message())
     if state is .Valid(_) {
         // The app starts here.
         return 0
     }
-    std.sys.Stdio.eprintln("This Mac's code: $code")
+    if state is .KeyUnusable {
+        std.sys.Stdio.eprintln("For a new code: example --new-code")
+    } else if code is .Some(c) {
+        std.sys.Stdio.eprintln("This Mac's code: $c")
+    }
     1
 }
 

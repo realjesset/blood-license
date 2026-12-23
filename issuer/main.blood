@@ -6,7 +6,7 @@ const USAGE: str = "usage:
   blood-license APP --no-browser           the same, but only print its address
   blood-license APP init                   make the keys for a new app, or check the ones it has
   blood-license APP export FILE NAMESPACE  write the source file that tells APP whose licenses to accept
-  blood-license APP lock FROM TO           encrypt a program so that only a license opens it"
+  blood-license APP lock FILE FROM TO      encrypt a program for the app that accepts FILE"
 
 const BACK_UP: str = "Back that folder up and never put it in Git: without it you can't make licenses for this app again, and anyone who has it can."
 
@@ -30,7 +30,7 @@ fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env,
     let does = if args.len() > 1 { args[1].clone() } else { "" }
     let page_only = args.len() == 1 || (args.len() == 2 && does == "--no-browser")
     let init = args.len() == 2 && does == "init"
-    let writes = args.len() == 4 && (does == "export" || does == "lock")
+    let writes = (args.len() == 4 && does == "export") || (args.len() == 5 && does == "lock")
     if (!page_only && !init && !writes) || !is_app_name(args[0]) {
         std.sys.Stdio.eprintln(USAGE)
         return 2
@@ -43,7 +43,7 @@ fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env,
     } else if does == "export" {
         office.export(args[2], args[3])?
     } else if does == "lock" {
-        license.lock_program(args[2], args[3], license.public_half(secret(office.keys()?.content)))?
+        office.lock_program(args[2], args[3], args[4])?
     } else {
         serve(office, args.len() == 1)?
     }
@@ -60,9 +60,9 @@ fn serve(office: Office, browser: bool) needs { license.Crypto, std.sys.Clock, s
     if browser {
         // Everyone on this computer can see what a program is started with, so the address goes in a
         // file that only the user can read.
-        let file = std.path.join(office.dir, "open.html")
+        let file = std.path.join(office.dir, "open.webloc")
         if std.sys.Fs.exists(file)? { std.sys.Fs.remove(file)? }
-        write_secret(file, "<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=$address\">")?
+        write_secret(file, "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>URL</key><string>$address</string></dict></plist>")?
         let open = std.sys.command("/usr/bin/open")
         std.sys.arg(mut open, file)
         let _ = std.sys.Process.run_status(open)?

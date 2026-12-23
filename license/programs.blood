@@ -4,7 +4,9 @@ namespace license
 
 /// What a locked program is called: its name and this.
 pub const LOCKED: str = ".locked"
-const PROGRAMS: str = "programs"
+const PROGRAMS: str = "unlocked-programs"
+/// What the name of every folder in there that this package made starts with.
+const RUN: str = "run-"
 /// Only the user may read, write or run it.
 const PRIVATE: u32 = 448 // 0o700
 
@@ -18,16 +20,23 @@ pub fn lock_program(from: str, to: str, content_key: [u8]) needs { Crypto, std.s
 /// Unlocks `names` from the folder `from`, and returns the folder they are in now. `.None` if they
 /// aren't locked, as in a build for development.
 ///
-/// Any license that was made for this Mac opens them, also one that has ended, so that a program can
+/// `names` are plain file names. Any license that was made for this Mac and isn't revoked opens them,
+/// also one that has ended, so that a program can
 /// still look after the user's files. Call `check` first to decide whether to run it. If the program
 /// can't be started, call `remove_programs` with the folder.
 pub fn Desk.unlock_programs(d: Desk, from: str, names: [str]) -> Option<str> needs { Crypto, std.sys.Clock, std.sys.Fs } fails { UnlockFailed, std.sys.IoError } {
-    if !std.sys.Fs.exists(std.path.join(from, "${names[0]}$LOCKED"))? { return .None }
+    let found: u64 = 0
+    for name in names {
+        if name.is_empty() || name.starts_with(".") || name.contains("/") { fail UnlockFailed { reason: "$name isn't the name of a program." } }
+        if std.sys.Fs.exists(std.path.join(from, "$name$LOCKED"))? { found += 1 }
+    }
+    if found == 0 { return .None }
+    if found < names.len { fail UnlockFailed { reason: "Part of the app is missing. Install it again." } }
     let .Some(key) = d.program_key() else { fail UnlockFailed { reason: "This Mac has no license that opens it." } }
     let all = d.path(PROGRAMS)
     if !std.sys.Fs.exists(all)? { std.sys.Fs.create_dir_mode(all, PRIVATE)? }
     if !is_folder(all) { fail UnlockFailed { reason: "$all has to be a folder." } }
-    let folder = std.path.join(all, "${std.sys.Clock.wall().ns}")
+    let folder = std.path.join(all, "$RUN${std.sys.Clock.wall().ns}")
     std.sys.Fs.create_dir_mode(folder, PRIVATE)?
     errdefer d.remove_programs(folder)
     for name in names {
@@ -53,9 +62,7 @@ pub fn Desk.tidy_programs(d: Desk, mine: str) needs { std.sys.Fs } {
     let found = std.sys.Fs.list(all) catch { std.sys.IoError { .. } => return }
     for e in found {
         let folder = std.path.join(all, e.name)
-        // Only what `unlock_programs` made.
-        let made: Option<u64> = try std.num.parse_u64(e.name)
-        if folder != mine && made is .Some(_) { let _ = try std.sys.Fs.remove_tree(folder) }
+        if folder != mine && e.name.starts_with(RUN) { let _ = try std.sys.Fs.remove_tree(folder) }
     }
 }
 
@@ -69,7 +76,8 @@ pub fn Desk.remove_programs(d: Desk, mine: str) needs { std.sys.Fs } {
 
 priv fn remove_from(programs: str, folder: str) needs { std.sys.Fs } fails { std.sys.IoError, NotFound } {
     let real = std.sys.Fs.resolve(folder)?
-    if std.path.parent(real)? == std.sys.Fs.resolve(programs)? { std.sys.Fs.remove_tree(real)? }
+    let all = std.sys.Fs.resolve(programs)?
+    if std.path.parent(real)? == all && real.starts_with(std.path.join(all, RUN)) { std.sys.Fs.remove_tree(real)? }
 }
 
 /// A real one. A symlink could lead to a folder full of something else.

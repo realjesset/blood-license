@@ -54,6 +54,7 @@ pub fn State.message(s: State) -> str {
 pub struct Trust {
     /// The seller's public key.
     pub key: Vec<u8>
+    /// Codes of Macs and numbers of licenses that are no longer accepted.
     pub revoked: Vec<str> = []
 }
 
@@ -102,10 +103,12 @@ pub fn read(text: str, key: [u8]) -> Option<License> needs { Crypto } {
 /// `now` is in seconds since 1970, and no earlier than this Mac is known to have reached.
 pub fn judge(move l: License, mac: str, now: i64, revoked: Vec<str>) -> State {
     if l.mac != mac { return .OtherMac }
-    if revoked.contains(l.id) { return .Revoked }
+    if is_revoked(l, revoked) { return .Revoked }
     if l.last_day is .Some(day) && is_over(day, now) { return .Expired(day) }
     .Valid(move l)
 }
+
+fn is_revoked(l: License, revoked: Vec<str>) -> bool { revoked.contains(l.id) || revoked.contains(l.mac) }
 
 /// Whether a license with this last day has ended.
 pub fn is_over(last_day: i64, now: i64) -> bool { now >= (last_day + 1) * DAY + TIME_ZONES }

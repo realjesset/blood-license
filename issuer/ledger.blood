@@ -2,6 +2,7 @@ namespace issuer
 
 const KEYS_FILE: str = "keys.json"
 const LEDGER_FILE: str = "licenses.json"
+const LOCK_FILE: str = "office.lock"
 /// Only the user may open the folder, and the keys in it.
 const PRIVATE: u32 = 448 // 0o700
 const SECRET: u32 = 384 // 0o600
@@ -22,7 +23,7 @@ pub struct Entry {
 }
 
 @derive(std.Json)
-pub struct Ledger { pub entries: Vec<Entry> = [] }
+pub struct Ledger { pub entries: Vec<Entry> }
 
 pub struct Refused { pub why: str }
 
@@ -46,10 +47,12 @@ pub fn Office.open(dir: str, product: str) -> Office needs { license.Crypto, std
     let keys = o.keys()?
     let signing = secret(keys.signing)
     let content = secret(keys.content)
-    let signature = license.Crypto.sign(signing, b"test")?
-    if !license.Crypto.verify(license.public_half(signing), b"test", signature) || license.Crypto.open(content, license.Crypto.seal(license.public_half(content), b"test")?)? != b"test" {
-        fail Refused { why: "${o.path(KEYS_FILE)} is damaged. Put it back from your backup." }
-    }
+    let work = try {
+        let signature = license.Crypto.sign(signing, b"test")?
+        let sealed = license.Crypto.seal(license.public_half(content), b"test")?
+        license.Crypto.verify(license.public_half(signing), b"test", signature) && license.Crypto.open(content, sealed)? == b"test"
+    } catch { license.CryptoFailed { .. } => false }
+    if !work { fail Refused { why: "${o.path(KEYS_FILE)} is damaged. Put it back from your backup." } }
     let _ = o.ledger()?
     o
 }
@@ -63,10 +66,15 @@ pub fn Office.open_or_make(dir: str, product: str) -> Office needs { license.Cry
             std.sys.Fs.make_dir_all(std.path.parent(dir) ?? "/")?
             std.sys.Fs.create_dir_mode(dir, PRIVATE)?
         }
+        // Two issuers that are started together must not both make keys.
+        let lock = std.sys.Fs.open(o.path(LOCK_FILE), .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        if std.sys.Fs.exists(path)? { return Office.open(dir, product)? }
         if std.sys.Fs.exists(o.path(LEDGER_FILE))? && !o.ledger()?.entries.is_empty() {
             fail Refused { why: "$path is missing, but there are licenses made with it. Put it back from your backup." }
         }
-        o.save(Ledger {})?
+        o.save(Ledger { entries: [] })?
         // Under another name until it is complete, so that a crash can't leave half a file.
         let keys = Keys { signing: license.encoded(license.Crypto.new_key()?), content: license.encoded(license.Crypto.new_key()?) }
         let unfinished = "$path.new"
@@ -98,7 +106,7 @@ pub fn Office.keys(o: Office) -> Keys needs { std.sys.Fs } fails { Refused, std.
 pub fn Office.ledger(o: Office) -> Ledger needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     let path = o.path(LEDGER_FILE)
     // Carrying on without it would forget who was revoked.
-    if !std.sys.Fs.exists(path)? { fail Refused { why: "$path is missing. Put it back from your backup." } }
+    if !std.sys.Fs.exists(path)? { fail Refused { why: "$path is missing. Put it back from your backup. If it is lost for good, a file with only {\"entries\":[]} starts a new list, but revoked Macs are then accepted again." } }
     try { std.json.decode<Ledger>(std.sys.Fs.read_text(path)?)? } catch {
         std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
         std.Malformed { .. } | std.json.Bad { .. } => fail Refused { why: "$path is damaged. Put it back from your backup." }
@@ -168,11 +176,24 @@ pub fn Office.export(o: Office, path: str, namespace_name: str) needs { std.sys.
             std.Malformed { .. } => fail Refused { why: "$path isn't a file that the issuer wrote." }
         }
         let was = key_line(old)
+        if was.is_empty() && !old.trim().is_empty() { fail Refused { why: "$path isn't a file that the issuer wrote." } }
         if was != key_line(text) && !was.contains("\"\"") && !was.is_empty() {
             fail Refused { why: "$path trusts another key than the one in ${o.dir}, so customers' licenses would stop working. If you mean to change keys, delete the file first." }
         }
     }
     std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+}
+
+/// Encrypts a program for the app that trusts `trust_path`. Checking that file catches a build that
+/// mixes up two apps, whose customers couldn't open the program.
+pub fn Office.lock_program(o: Office, trust_path: str, from: str, to: str) needs { license.Crypto, std.sys.Fs } fails { Refused, license.CryptoFailed, std.sys.IoError } {
+    if !to.ends_with(license.LOCKED) { fail Refused { why: "The name of a locked program ends in ${license.LOCKED}." } }
+    let trust = std.sys.Fs.read_text(trust_path) catch {
+        std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+        std.Malformed { .. } => fail Refused { why: "$trust_path isn't a file that the issuer wrote." }
+    }
+    if key_line(trust) != key_line(o.trust_file("x")?) { fail Refused { why: "$trust_path doesn't trust the key of ${o.product}. Export it again, or check the app's name." } }
+    license.lock_program(from, to, license.public_half(secret(o.keys()?.content)))?
 }
 
 priv fn key_line(text: str) -> str {
@@ -183,7 +204,12 @@ priv fn key_line(text: str) -> str {
 /// The source file that tells the app whom to trust, for the package `namespace`.
 pub fn Office.trust_file(o: Office, namespace_name: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     let keys = o.keys()?
-    let revoked = ["\"${e.license.id}\"" for e in o.ledger()?.entries if e.revoked]
+    // By Mac, so that it also covers licenses that this list has lost.
+    let revoked: Vec<str> = []
+    for e in o.ledger()?.entries {
+        let mac = "\"${e.license.mac}\""
+        if e.revoked && !revoked.contains(mac) { revoked.push(move mac) }
+    }
     let out = "/// Whose licenses this version accepts. Written by `blood-license APP export`, so don't edit it by hand.\n"
     out.push("/// Nothing in here is secret.\n")
     out.push("namespace $namespace_name\n\n")

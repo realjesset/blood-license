@@ -68,7 +68,7 @@ test "mistakes on the form are explained, and a revoked Mac gets nothing new" {
         assert ledger.entries.len() == 2 && ledger.entries[1].license.last_day == .Some(today() + 10)
         office.set_revoked(second, true)?
         assert why(office, "B", mac, "").contains("revoked")
-        assert office.trust_file("app")?.contains("REVOKED: [str; 2] = [\"$first\", \"$second\"]")
+        assert office.trust_file("app")?.contains("REVOKED: [str; 1] = [\"$mac\"]")
         office.set_revoked(second, false)?
         assert why(office, "B", mac, "") == ""
         assert office.trust_file("app")?.contains("REVOKED: [str; 0] = []")
@@ -90,6 +90,19 @@ test "a release can't be built with the wrong keys, or without any" {
         right.export(file, "app")?
         assert (try { wrong.export(file, "app")?; false } catch { Refused { .. } => true, std.sys.IoError { .. } => false })
         assert std.sys.Fs.read_text(file)? == right.trust_file("app")?
+
+        // Nor can a slip of the keyboard write over something else, such as the keys.
+        let program = dir.join("tool")?
+        std.sys.Fs.write_atomic(program, b"program")?
+        let keys = std.sys.Fs.read_text(right.path(KEYS_FILE))?
+        assert (try { right.export(right.path(KEYS_FILE), "app")?; false } catch { Refused { .. } => true, std.sys.IoError { .. } => false })
+        assert (try { right.lock_program(file, program, right.path(KEYS_FILE))?; false } catch { Refused { .. } => true, std.sys.IoError { .. } | license.CryptoFailed { .. } => false })
+        assert std.sys.Fs.read_text(right.path(KEYS_FILE))? == keys
+        // Two apps mixed up in one build.
+        let locked = dir.join("tool${license.LOCKED}")?
+        assert (try { wrong.lock_program(file, program, locked)?; false } catch { Refused { .. } => true, std.sys.IoError { .. } | license.CryptoFailed { .. } => false })
+        assert !std.sys.Fs.exists(locked)?
+        right.lock_program(file, program, locked)?
 
         // Forgetting who was revoked is just as bad.
         std.sys.Fs.remove(right.path(LEDGER_FILE))?

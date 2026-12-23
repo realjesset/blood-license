@@ -19,7 +19,7 @@ Everything is in `~/Library/Application Support/Blood License/Your App`:
 | `keys.json` | Your secret keys. **Anyone who has it can make licenses and open your locked programs** |
 | `licenses.json` | Every license you made |
 
-**Warning:** if `keys.json` is lost, you can't make licenses for the app that customers already have. Keep a copy somewhere safe and offline, and never in Git.
+**Back up the whole folder, again after making licenses,** somewhere safe and offline, and never in Git. Without `keys.json` you can't make licenses for the app that customers already have. Without `licenses.json` nobody knows who was revoked.
 
 ## Revoking has a limit
 
@@ -31,5 +31,6 @@ A license works offline, so nothing tells a customer's Mac that you revoked it. 
 | --- | --- |
 | "I have a new Mac" | Make a license for the new code. Revoke the old one if they gave the Mac away |
 | "It says it ended", but the last day is still to come | Their clock was once past that day. Renew the license, which starts from your clock |
-| "The key can't be used", or it's for another Mac on the same Mac | The app's folder was deleted, and the key with it. Make a license for the new code |
+| "The key can't be used" | Restart the Mac. If it stays, they moved to a new Mac or the file was damaged. They make a new code in the app, and you make a license for it |
+| "It's for another Mac", on the same Mac | The app's folder was deleted, and the key with it. Make a license for the new code |
 | "I moved to a new user account" | Each account has its own code |
