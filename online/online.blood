@@ -24,8 +24,8 @@ pub struct Server {
 }
 
 pub enum Outcome {
-    /// What the license that came back says. Anything but `.Valid` means that the app trusts another
-    /// server than this one.
+    /// What the license that came back says. Anything but `.Valid` means that it wasn't kept, such as
+    /// when the app trusts another server than this one, or this Mac's key can't be used.
     Answered { state: license.State }
     /// The server said no, and why, in words for the user. `code` is one of those in the API guide.
     Refused { code: str, message: str }
@@ -45,7 +45,8 @@ pub fn activate(desk: license.Desk, server: Server, key: str, label: str) -> Out
     let turn = wait_for_turn(desk)?
     defer std.sys.Fs.close_quiet(move turn)
     // Or the key of that one would be lost, and its place with it.
-    if finish(desk, server, label)? is .Some(.Unreachable) { return .Unreachable }
+    let _ = finish(desk, server, label)?
+    if saved_key(desk, NEW_KEY_FILE) is .Some(_) { return .Unreachable }
     ask(desk, server, key, label, false)?
 }
 
@@ -56,10 +57,8 @@ pub fn install(desk: license.Desk, text: str) -> license.State needs { license.C
     let turn = wait_for_turn(desk)?
     defer std.sys.Fs.close_quiet(move turn)
     let state = desk.install(text)?
-    // If the app is stopped here, the mark shows that the keys belong to another license.
-    if state is .Valid(_) {
-        for name in [NEW_KEY_FILE, KEY_FILE] { forget(desk, name)? }
-    }
+    // One of an activation that wasn't finished stays until the server has its place back.
+    if state is .Valid(_) { forget(desk, KEY_FILE)? }
     state
 }
 
@@ -105,8 +104,17 @@ priv fn finish(desk: license.Desk, server: Server, label: str) -> Option<Outcome
 /// Forgets a key that didn't lead to a license, once the server knows that this Mac doesn't use it.
 /// Until then it is kept, and the next check-in tries again.
 priv fn give_up(desk: license.Desk, server: Server, key: str) needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
-    let in_use = if saved_key(desk, KEY_FILE) is .Some(k) { k.key == key.trim() } else { false }
+    let in_use = if saved_key(desk, KEY_FILE) is .Some(k) { letters(k.key) == letters(key) } else { false }
     if in_use || !(free_place(desk, server, key)? is .Unreachable) { forget(desk, NEW_KEY_FILE)? }
+}
+
+/// What the server goes by, however the key was typed.
+priv fn letters(key: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(key) {
+        if std.text.is_ascii_alnum(b) { out.push_byte(if std.text.is_ascii_lower(b) { b - 32 } else { b }) }
+    }
+    out.to_str() ?? ""
 }
 
 /// A key, and the mark of the license that came for it.
