@@ -1,14 +1,14 @@
 namespace license
 
 priv fn sample(last_day: Option<i64>) -> License {
-    License { id: "one", name: "Åsa & Co", issued: 100, last_day, mac: "MAC-a", unlock: "" }
+    License { id: "one", name: "Åsa & Co", issued: 100, serial: 1, last_day, mac: "MAC-a", unlock: "" }
 }
 
 /// What the seller would do for the Mac that `desk` is on, `later` seconds from now.
 priv fn issue(desk: Desk, signing: [u8], content: [u8], id: str, last_day: Option<i64>, later: i64) -> str needs { Crypto, std.sys.Clock, std.sys.Fs } fails { CryptoFailed, std.sys.IoError, NotFound } {
     let code = desk.mac_code()?
     let .Some(public) = read_mac_code(code) else { fail NotFound {} }
-    let l = License { id: id.clone(), name: "Test", issued: now_s() + later, last_day, mac: move code, unlock: encoded(Crypto.seal(public, content)?) }
+    let l = License { id: id.clone(), name: "Test", issued: now_s() + later, serial: now_s() + later, last_day, mac: move code, unlock: encoded(Crypto.seal(public, content)?) }
     l.to_text(signing)?
 }
 
@@ -16,7 +16,7 @@ priv fn issue(desk: Desk, signing: [u8], content: [u8], id: str, last_day: Optio
 priv fn note(desk: Desk, seen: i64) needs { Crypto, std.sys.Fs } fails { CryptoFailed, std.sys.IoError, NotFound } {
     let .Some(file) = desk.mac_file()? else { fail NotFound {} }
     let .Some(handle) = decoded(file.key) else { fail NotFound {} }
-    desk.save(handle, Times { issued: file.issued, seen, clock: seen })?
+    desk.save(handle, Times { serial: file.serial, seen, clock: seen })?
 }
 
 test "a license lasts to the end of its last day everywhere" {
@@ -108,9 +108,9 @@ test "turning back the clock doesn't bring a license back, however the file is e
 
         let path = desk.path(MAC_FILE)
         let original = std.sys.Fs.read_text(path)?
-        for change in ["seen", "issued", "clock", "proof"] {
+        for change in ["seen", "serial", "clock", "proof"] {
             let file = std.json.decode<MacFile>(original)?
-            if change == "seen" { file.seen = 0 } else if change == "issued" { file.issued = 0 } else if change == "clock" { file.clock += 1 } else { file.proof = "" }
+            if change == "seen" { file.seen = 0 } else if change == "serial" { file.serial = 0 } else if change == "clock" { file.clock += 1 } else { file.proof = "" }
             std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(file)))?
             assert desk.check() is .KeyUnusable
             assert desk.install(second)? is .KeyUnusable
@@ -202,6 +202,23 @@ test "putting a slow clock right costs nothing, even if the seller's clock is a 
     } }
 }
 
+test "a renewal works after the seller's clock was years ahead" {
+    provide { std.sys.Host, Security } { provide { Crypto.System } {
+        let dir = std.r#test.TempDir.with_prefix("license")?
+        defer std.r#test.TempDir.close(move dir)?
+        let signing = Crypto.new_key()?
+        let content = Crypto.new_key()?
+        let desk = Desk.new(dir.path(), Trust { key: public_half(signing).to_vec() })
+        let today = now_s() / DAY
+        assert desk.install(issue(desk, signing, content, "a", .None, 1500 * DAY)?)? is .Valid(_)
+        let code = desk.mac_code()?
+        let public = read_mac_code(code) ?? []
+        let renewal = License { id: "b", name: "Test", issued: now_s(), serial: now_s() + 1500 * DAY + 1, last_day: .Some(today + 30), mac: move code, unlock: encoded(Crypto.seal(public, content)?) }
+        assert desk.install(renewal.to_text(signing)?)? is .Valid(_)
+        assert check_at(desk, (today + 40) * DAY) is .Expired(_)
+    } }
+}
+
 test "a renewal that is entered while the clock is ahead still works once it is right" {
     provide { std.sys.Host, Security } { provide { Crypto.System } {
         let dir = std.r#test.TempDir.with_prefix("license")?
@@ -226,16 +243,16 @@ test "a note about the time never undoes a newer one or another key" {
         let desk = Desk.new(dir.path(), Trust { key: [] })
         let _ = desk.mac_code()?
         let .Some(old) = desk.key() else { fail NotFound {} }
-        desk.note(Note { key: encoded(old.handle), times: Times { issued: 5, seen: 100, clock: 100 } })?
-        desk.note(Note { key: encoded(old.handle), times: Times { issued: 4, seen: 900, clock: 900 } })?
-        desk.note(Note { key: encoded(old.handle), times: Times { issued: 5, seen: 99, clock: 99 } })?
+        desk.note(Note { key: encoded(old.handle), times: Times { serial: 5, seen: 100, clock: 100 } })?
+        desk.note(Note { key: encoded(old.handle), times: Times { serial: 4, seen: 900, clock: 900 } })?
+        desk.note(Note { key: encoded(old.handle), times: Times { serial: 5, seen: 99, clock: 99 } })?
         let .Some(now) = desk.key() else { fail NotFound {} }
-        assert now.times.issued == 5 && now.times.seen == 100
+        assert now.times.serial == 5 && now.times.seen == 100
         let code = desk.new_mac_code()?
-        desk.note(Note { key: encoded(old.handle), times: Times { issued: 9, seen: 9, clock: 9 } })?
+        desk.note(Note { key: encoded(old.handle), times: Times { serial: 9, seen: 9, clock: 9 } })?
         assert desk.mac_code()? == code
         let .Some(fresh) = desk.key() else { fail NotFound {} }
-        assert fresh.times.issued == 0 && fresh.times.seen > 100
+        assert fresh.times.serial == 0 && fresh.times.seen > 100
     } }
 }
 

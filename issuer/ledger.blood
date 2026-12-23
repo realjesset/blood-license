@@ -131,10 +131,9 @@ pub fn Office.issue(o: Office, name: str, mac_code: str, last_day: str) -> str n
         until = .Some(day)
     }
     let ledger = o.ledger()?
-    // Always after the last one for this Mac, also when this clock was once ahead. The app goes by
-    // it to tell a renewal from an old license.
-    let issued = now
-    for e in ledger.entries { if e.license.mac == mac { issued = std.num.max(issued, e.license.issued + 1) } }
+    // The time is a good start, and still goes up if this list is ever lost.
+    let serial = now
+    for e in ledger.entries { if e.license.mac == mac { serial = std.num.max(serial, e.license.serial + 1) } }
     for e in ledger.entries {
         if e.revoked && e.license.mac == mac {
             fail Refused { why: "This Mac's license was revoked. Allow it again first if that was a mistake." }
@@ -146,7 +145,7 @@ pub fn Office.issue(o: Office, name: str, mac_code: str, last_day: str) -> str n
     let sealed = license.Crypto.seal(public, secret(keys.content)) catch {
         license.CryptoFailed { .. } => fail Refused { why: "That Mac code is damaged. Ask the customer to copy it again." }
     }
-    let l = license.License { id: id.clone(), name: move holder, issued, last_day: until, mac: move mac, unlock: license.encoded(sealed) }
+    let l = license.License { id: id.clone(), name: move holder, issued: now, serial, last_day: until, mac: move mac, unlock: license.encoded(sealed) }
     let text = l.to_text(secret(keys.signing))?
     ledger.entries.push(Entry { license: move l, text: move text })
     o.save(ledger)?

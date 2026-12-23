@@ -66,7 +66,7 @@ test "mistakes on the form are explained, and a revoked Mac gets nothing new" {
         let second = office.renew(first, license.day_text(today() + 10))?
         let ledger = office.ledger()?
         assert ledger.entries.len() == 2 && ledger.entries[1].license.last_day == .Some(today() + 10)
-        assert ledger.entries[1].license.issued > ledger.entries[0].license.issued
+        assert ledger.entries[1].license.serial > ledger.entries[0].license.serial
         office.set_revoked(second, true)?
         assert why(office, "B", mac, "").contains("revoked")
         assert office.trust_file("app")?.contains("REVOKED: [str; 1] = [\"$mac\"]")

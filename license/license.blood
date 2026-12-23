@@ -15,6 +15,9 @@ pub struct License {
     pub name: str
     /// Seconds since 1970, by the seller's clock.
     pub issued: i64
+    /// Higher than that of every license made for the same Mac before. Tells a renewal from an old
+    /// license, also when the seller's clock was wrong once.
+    pub serial: i64
     /// The last day it works, in days since 1970. `.None` is forever.
     pub last_day: Option<i64> = .None
     /// The code of the Mac it is for.
