@@ -8,7 +8,7 @@ This opens a page that only your own computer can reach. Stop it with Control-C 
 
 - **Create:** enter who it is for, their Mac code and the last day. Leave the day empty for a license that never ends.
 - **Renew:** choose a new last day and send the new license. The old one keeps working until its own last day.
-- **Revoke this Mac:** it can't get new licenses, and your next release won't accept any it has.
+- **Revoke:** you can't make new licenses for that Mac code, and your next release won't accept any it has. Another user account on the same Mac, or a new code, counts as another Mac.
 
 ## Back up your keys
 

@@ -16,7 +16,8 @@ Or do it yourself:
 
 <!-- x-release-please-start-version -->
 ```sh
-curl -fsSLO https://github.com/realjesset/blood-license/raw/v0.1.0/tools/install.sh && sh install.sh
+(f=$(mktemp) && curl -fsSL https://github.com/realjesset/blood-license/raw/v0.1.0/tools/install.sh -o "$f" && sh "$f"; rm -f "$f")
+export PATH="$HOME/.local/bin:$PATH"
 blood-license "Your App" init
 blood pkg add github:realjesset/blood-license@v0.1.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi
 ```

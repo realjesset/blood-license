@@ -3,4 +3,6 @@
 namespace example
 
 const LICENSE_KEY: str = ""
+/// Locks programs so that a license opens them.
+const CONTENT_KEY: str = ""
 const REVOKED: [str; 0] = []

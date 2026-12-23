@@ -3,6 +3,7 @@ namespace issuer
 const KEYS_FILE: str = "keys.json"
 const LEDGER_FILE: str = "licenses.json"
 const LOCK_FILE: str = "office.lock"
+const CONTENT_KEY: str = "const CONTENT_KEY: str = "
 /// Only the user may open the folder, and the keys in it.
 const PRIVATE: u32 = 448 // 0o700
 const SECRET: u32 = 384 // 0o600
@@ -184,16 +185,20 @@ pub fn Office.export(o: Office, path: str, namespace_name: str) needs { std.sys.
     std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
 }
 
-/// Encrypts a program for the app that trusts `trust_path`. Checking that file catches a build that
-/// mixes up two apps, whose customers couldn't open the program.
-pub fn Office.lock_program(o: Office, trust_path: str, from: str, to: str) needs { license.Crypto, std.sys.Fs } fails { Refused, license.CryptoFailed, std.sys.IoError } {
+/// Encrypts a program for the app that accepts the licenses in `trust_path`. Needs no secrets, so a
+/// release can be built anywhere.
+pub fn lock_program(trust_path: str, from: str, to: str) needs { license.Crypto, std.sys.Fs } fails { Refused, license.CryptoFailed, std.sys.IoError } {
     if !to.ends_with(license.LOCKED) { fail Refused { why: "The name of a locked program ends in ${license.LOCKED}." } }
     let trust = std.sys.Fs.read_text(trust_path) catch {
         std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
         std.Malformed { .. } => fail Refused { why: "$trust_path isn't a file that the issuer wrote." }
     }
-    if key_line(trust) != key_line(o.trust_file("x")?) { fail Refused { why: "$trust_path doesn't trust the key of ${o.product}. Export it again, or check the app's name." } }
-    license.lock_program(from, to, license.public_half(secret(o.keys()?.content)))?
+    for line in trust.lines() {
+        if !line.starts_with(CONTENT_KEY) { continue }
+        let key = license.decoded(line.replace(CONTENT_KEY, "").replace("\"", "")) ?? []
+        if key.len() == license.PUBLIC_LEN { return license.lock_program(from, to, key)? }
+    }
+    fail Refused { why: "$trust_path has no key to lock programs with. Export it again." }
 }
 
 priv fn key_line(text: str) -> str {
@@ -214,6 +219,7 @@ pub fn Office.trust_file(o: Office, namespace_name: str) -> str needs { std.sys.
     out.push("/// Nothing in here is secret.\n")
     out.push("namespace $namespace_name\n\n")
     out.push("const LICENSE_KEY: str = \"${license.encoded(license.public_half(secret(keys.signing)))}\"\n")
+    out.push("/// Locks programs so that a license opens them.\n$CONTENT_KEY\"${license.encoded(license.public_half(secret(keys.content)))}\"\n")
     out.push("const REVOKED: [str; ${revoked.len()}] = [${std.text.join(revoked, ", ")}]\n")
     out
 }

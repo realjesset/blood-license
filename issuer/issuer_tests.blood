@@ -96,13 +96,14 @@ test "a release can't be built with the wrong keys, or without any" {
         std.sys.Fs.write_atomic(program, b"program")?
         let keys = std.sys.Fs.read_text(right.path(KEYS_FILE))?
         assert (try { right.export(right.path(KEYS_FILE), "app")?; false } catch { Refused { .. } => true, std.sys.IoError { .. } => false })
-        assert (try { right.lock_program(file, program, right.path(KEYS_FILE))?; false } catch { Refused { .. } => true, std.sys.IoError { .. } | license.CryptoFailed { .. } => false })
+        assert (try { lock_program(file, program, right.path(KEYS_FILE))?; false } catch { Refused { .. } => true, std.sys.IoError { .. } | license.CryptoFailed { .. } => false })
         assert std.sys.Fs.read_text(right.path(KEYS_FILE))? == keys
-        // Two apps mixed up in one build.
+        // What is locked with the file opens with the keys of that app.
         let locked = dir.join("tool${license.LOCKED}")?
-        assert (try { wrong.lock_program(file, program, locked)?; false } catch { Refused { .. } => true, std.sys.IoError { .. } | license.CryptoFailed { .. } => false })
-        assert !std.sys.Fs.exists(locked)?
-        right.lock_program(file, program, locked)?
+        lock_program(file, program, locked)?
+        assert license.Crypto.open(secret(right.keys()?.content), std.sys.Fs.read(locked)?)? == b"program"
+        std.sys.Fs.write_atomic(file, std.bytes.of_str("const LICENSE_KEY: str = \"\"\n"))?
+        assert (try { lock_program(file, program, locked)?; false } catch { Refused { .. } => true, std.sys.IoError { .. } | license.CryptoFailed { .. } => false })
 
         // Forgetting who was revoked is just as bad.
         std.sys.Fs.remove(right.path(LEDGER_FILE))?

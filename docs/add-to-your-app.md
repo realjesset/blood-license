@@ -13,7 +13,7 @@ blood pkg lock
 ```
 <!-- x-release-please-end -->
 
-`--allow-ffi` is needed because the package calls Apple's Security framework.
+`--allow-ffi` is needed because the package calls Apple's Security framework. If your `package.blood` lists `caps`, it needs `.Clock` and `.Fs`, and what `std.sys.Host` provides: `.Env`, `.Net`, `.Process` and `.Stdio`.
 
 ## 2. Say whose licenses you accept
 
@@ -57,6 +57,8 @@ provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
 
 `.KeyUnusable` can pass by itself, so don't stop someone who was licensed a moment ago because of it. **Only call `new_mac_code` when the user asks for it:** it ends the license they have.
 
+A license ends at noon UTC on the day after its last day, when that day is over everywhere.
+
 Check when the app starts, before the work you charge for, and every few minutes in between. A check takes a few milliseconds and never uses the network. **Let work that is already running finish.** Nobody should lose something because a license ended halfway.
 
 ## 4. Lock your programs (optional)
@@ -66,8 +68,10 @@ A check inside a program can be patched out. A program that is encrypted can't e
 When you build, after signing the program:
 
 ```sh
-blood-license "Your App" lock path/to/trust.blood build/worker "Your.app/Contents/Resources/worker.locked"
+blood-license lock path/to/trust.blood build/worker "Your.app/Contents/Resources/worker.locked"
 ```
+
+This needs only `trust.blood` and none of your secrets, so a build server can do it.
 
 Put locked programs in `Resources`. `codesign` refuses files in `MacOS` that aren't programs.
 

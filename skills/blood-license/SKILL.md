@@ -15,12 +15,16 @@ Do all the steps yourself. Ask the user only what is marked **Ask**. The result:
 
 ## 2. Install the seller's tool
 
+<!-- x-release-please-start-version -->
 ```sh
-curl -fsSLO https://github.com/realjesset/blood-license/raw/v0.1.0/tools/install.sh && sh install.sh && rm install.sh # x-release-please-version
+(f=$(mktemp) && curl -fsSL https://github.com/realjesset/blood-license/raw/v0.1.0/tools/install.sh -o "$f" && sh "$f"; rm -f "$f")
 export PATH="$HOME/.local/bin:$HOME/.blood/bin:$PATH"
 ```
+<!-- x-release-please-end -->
 
 ## 3. Make the keys
+
+If `BLOOD_LICENSE_DIR` is set, someone is trying things out. **Ask** before going on, because the keys would go there and not where they are kept for good.
 
 ```sh
 blood-license "APP NAME" init
@@ -32,15 +36,17 @@ It prints the folder that holds the secret keys. It never replaces keys that exi
 
 In the app's folder:
 
+<!-- x-release-please-start-version -->
 ```sh
-blood pkg add github:realjesset/blood-license@v0.1.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi # x-release-please-version
+blood pkg add github:realjesset/blood-license@v0.1.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi
 blood pkg lock
 blood-license "APP NAME" export trust.blood NAMESPACE
 ```
+<!-- x-release-please-end -->
 
 `NAMESPACE` is the one that the app's entry file declares. Put `trust.blood` beside that file and commit it. It holds nothing secret.
 
-The app's `package.blood` also needs `ffi: Ffi {}` if it has no `ffi`, and `.Clock`, `.Env`, `.Fs`, `.Net`, `.Process` and `.Stdio` in `caps` if it lists `caps`, because it provides `std.sys.Host`.
+If the app's `package.blood` lists `caps`, it needs `.Clock`, `.Env`, `.Fs`, `.Net`, `.Process` and `.Stdio` there, because the app provides `std.sys.Host`.
 
 ## 5. Ask for a license at the start
 
@@ -91,6 +97,7 @@ fn is_licensed(entered: Option<str>) -> bool needs { license.Crypto, std.sys.Clo
 Rules for both:
 
 - Call `desk.mac_code()` before `check`. It makes this Mac's key the first time.
+- In an app that stays open, check again every ten minutes or so, and before starting the work that is paid for.
 - **Never stop work that is already running** because a license ended.
 - If a check in a running app says `.KeyUnusable` after `.Valid`, carry on. That can pass.
 - Only call `desk.new_mac_code()` when the user clicks something for it. It ends the license they have.
@@ -98,12 +105,12 @@ Rules for both:
 
 ## 6. Prove it
 
-Use a throwaway folder, so that the real keys and the user's own data stay as they are. Keep `trust.blood` out of it:
+Run the app with a throwaway home, `HOME=$(mktemp -d)`, so that the user's own data stays as it is:
 
 1. `blood check`, `blood lint` and `blood test` pass as before.
 2. Build it. Run it without a license: it shows the code and doesn't start.
 3. Run it with `--license nonsense`: it says the license isn't complete.
-4. Tell the user to run `blood-license "APP NAME"`, paste the code on the page that opens, and enter the license they get. You can't do this for them without using their keys.
+4. Leave the last step to the user, because it uses their keys: start the app **normally**, run `blood-license "APP NAME"`, paste the code the app shows on the page that opens, and enter the license in the app. The codes from your throwaway home are worthless.
 
 ## 7. Tell the user
 
