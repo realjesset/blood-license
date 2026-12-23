@@ -6,6 +6,7 @@
     int64_t P##new_key(uint8_t *, size_t);                                                                             \
     int64_t P##sign(uint32_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);                    \
     int32_t P##verify(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t);                      \
+    int64_t P##hash(const uint8_t *, size_t, uint8_t *, size_t);                                                       \
     int64_t P##seal(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);                              \
     int64_t P##open(uint32_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);
 DECLARE(apple_)
@@ -36,6 +37,7 @@ int main(void) {
         size_t len = 1 + (size_t)round * 24;
         PAIR(apple_, ossl_)
         PAIR(ossl_, apple_)
+        CHECK(apple_hash(msg, len, sig, 32) == 32 && ossl_hash(msg, len, out, 32) == 32 && memcmp(sig, out, 32) == 0);
     }
     int64_t h = apple_new_enclave_key(handle, sizeof handle);
     if (h < 0) {

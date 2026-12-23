@@ -7,6 +7,7 @@ Package {
     test_caps: [.Env, .Net, .Process, .Random, .Stdio]
     ffi: Ffi {
         symbols: ["blood_license_*"]
+        linux: Link { c_sources: ["openssl.c"], libs: ["crypto"] }
         macos: Link { c_sources: ["security.c"], frameworks: ["Security", "CoreFoundation"] }
     }
 }

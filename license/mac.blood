@@ -5,13 +5,14 @@ const ROOM: u64 = 1024
 /// What encrypting adds: a public key and a tag.
 const SEAL_ADDS: u64 = PUBLIC_LEN + 16
 
-/// The functions in `security.c`.
+/// The functions in `security.c`, or on Linux in `openssl.c`.
 shareable extern service Security {
     fn new_key(mut out: [u8]) -> i64 = "blood_license_new_key"
     fn new_enclave_key(mut out: [u8]) -> i64 = "blood_license_new_enclave_key"
     fn enclave_public(handle: [u8], mut out: [u8]) -> i64 = "blood_license_enclave_public"
     fn sign(enclave: u32, key: [u8], message: [u8], mut out: [u8]) -> i64 = "blood_license_sign"
     fn verify(public: [u8], message: [u8], signature: [u8]) -> i32 = "blood_license_verify"
+    fn hash(bytes: [u8], mut out: [u8]) -> i64 = "blood_license_hash"
     fn seal(public: [u8], plain: [u8], mut out: [u8]) -> i64 = "blood_license_seal"
     fn open(enclave: u32, key: [u8], sealed: [u8], mut out: [u8]) -> i64 = "blood_license_open"
 }
@@ -30,6 +31,12 @@ pub layer Crypto.System: Crypto needs { Security } {
     }
 
     fn verify(public: [u8], message: [u8], signature: [u8]) -> bool { Security.verify(public, message, signature) == 1 }
+
+    fn hash(bytes: [u8]) -> Vec<u8> fails { CryptoFailed } {
+        let out = std.bytes.Bytes.zeroed(ROOM)
+        let n = Security.hash(bytes, mut out.slice_mut(0, ROOM))
+        filled(move out, n, "hashing")?
+    }
 
     fn seal(public: [u8], plain: [u8]) -> Vec<u8> fails { CryptoFailed } {
         let room = plain.len + SEAL_ADDS

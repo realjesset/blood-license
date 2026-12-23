@@ -129,6 +129,12 @@ int32_t blood_license_verify(const uint8_t *public, size_t public_len, const uin
     return ok ? 1 : 0;
 }
 
+int64_t blood_license_hash(const uint8_t *bytes, size_t len, uint8_t *out, size_t room) {
+    unsigned int n = 0;
+    if (room < 32) return -1;
+    return EVP_Digest(bytes, len, out, &n, EVP_sha256(), NULL) == 1 ? (int64_t)n : -1;
+}
+
 // The result is the one-time public key, the encrypted bytes and the tag.
 int64_t blood_license_seal(const uint8_t *public, size_t public_len, const uint8_t *plain, size_t plain_len,
                            uint8_t *out, size_t room) {

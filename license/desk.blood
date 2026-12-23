@@ -155,6 +155,7 @@ fn Desk.judge_text(d: Desk, text: str) -> (State, Option<Note>) needs { Crypto, 
         // again. But a new license that looks ended may only mean that this clock is ahead. Noting
         // that would use up the way out.
         .Expired(day) => !newer && !is_over(day, seen)
+        .CheckInDue => !newer && now > seen
         _ => false
     }
     (move state, if worth_noting { .Some(Note { key: encoded(k.handle), times: Times { serial, seen: now, clock } }) } else { .None })

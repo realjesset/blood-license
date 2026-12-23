@@ -9,6 +9,8 @@ pub service Crypto {
     fn new_key() -> Vec<u8> fails { CryptoFailed };
     fn sign(key: [u8], message: [u8]) -> Vec<u8> fails { CryptoFailed };
     fn verify(public: [u8], message: [u8], signature: [u8]) -> bool;
+    /// SHA-256.
+    fn hash(bytes: [u8]) -> Vec<u8> fails { CryptoFailed };
     /// Encrypts so that only the private half can read it.
     fn seal(public: [u8], plain: [u8]) -> Vec<u8> fails { CryptoFailed };
     fn open(key: [u8], sealed: [u8]) -> Vec<u8> fails { CryptoFailed };

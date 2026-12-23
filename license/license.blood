@@ -20,6 +20,10 @@ pub struct License {
     pub serial: i64
     /// The last day it works, in days since 1970. `.None` is forever.
     pub last_day: Option<i64> = .None
+    /// The app has to reach the server by its last day, which is then sooner than the license ends.
+    pub check_in: bool = false
+    /// What the app offers with this license. The app decides what they mean.
+    pub features: Vec<str> = []
     /// The code of the Mac it is for.
     pub mac: str
     /// The key to the locked programs, encrypted for that Mac.
@@ -33,6 +37,8 @@ pub enum State {
     Unreadable
     OtherMac
     Expired { last_day: i64 }
+    /// The license may be fine, but the app hasn't reached the server for too long.
+    CheckInDue
     Revoked
     /// This Mac's key can't be used right now, or was damaged. If that doesn't pass, only
     /// `Desk.new_mac_code` and a new license help.
@@ -47,9 +53,10 @@ pub fn State.message(s: State) -> str {
         .Unreadable => "That isn't a complete license. Copy all of it, from $PREFIX to the end."
         .OtherMac => "That license is for another Mac. Send this Mac's code to get one that fits."
         .Expired(day) => "The license ended after ${day_text(day)}. Ask for a new one."
+        .CheckInDue => "This Mac has to go online once, so that the app can check its license."
         .Revoked => "The license is no longer accepted. Contact whoever you got the app from."
         .KeyUnusable => "This Mac's license key can't be used. Restart the Mac and try again. If that doesn't help, make a new code and ask for a new license."
-        .Valid(l) => if l.last_day is .Some(day) { "Licensed to ${l.name} until ${day_text(day)}." } else { "Licensed to ${l.name}." }
+        .Valid(l) => if l.last_day is .Some(day) && !l.check_in { "Licensed to ${l.name} until ${day_text(day)}." } else { "Licensed to ${l.name}." }
     }
 }
 
@@ -107,11 +114,13 @@ pub fn read(text: str, key: [u8]) -> Option<License> needs { Crypto } {
 pub fn judge(move l: License, mac: str, now: i64, revoked: Vec<str>) -> State {
     if l.mac != mac { return .OtherMac }
     if is_revoked(l, revoked) { return .Revoked }
-    if l.last_day is .Some(day) && is_over(day, now) { return .Expired(day) }
+    if l.last_day is .Some(day) && is_over(day, now) { return if l.check_in { .CheckInDue } else { .Expired(day) } }
     .Valid(move l)
 }
 
 fn is_revoked(l: License, revoked: Vec<str>) -> bool { revoked.contains(l.id) || revoked.contains(l.mac) }
+
+pub fn License.has(l: License, feature: str) -> bool { l.features.contains(feature) }
 
 /// Whether a license with this last day has ended.
 pub fn is_over(last_day: i64, now: i64) -> bool { now >= (last_day + 1) * DAY + TIME_ZONES }
