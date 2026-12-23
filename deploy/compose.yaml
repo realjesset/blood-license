@@ -1,6 +1,6 @@
 # The license server with HTTPS in front. Set DOMAIN in a file called .env next to this one, then:
 #   docker compose up -d
-#   docker compose logs server     (shows the password, once)
+#   docker compose exec server blood-license-server password
 services:
   server:
     build:

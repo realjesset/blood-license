@@ -4,6 +4,9 @@ namespace server
 
 const DAY: i64 = 86_400
 const ENDS_SOON: i64 = 30
+/// How often in this many days a customer may use more new Macs than the license has places.
+const MOVE_DAYS: i64 = 30
+const MOVES: i64 = 4
 pub const PAGE: u64 = 50
 
 /// Something the user or the app did that can't be done, in words for them. `code` is for programs.
@@ -23,14 +26,16 @@ pub fn migrations() -> Vec<sql.Migration> {
                 id TEXT PRIMARY KEY, product TEXT NOT NULL REFERENCES products(id), key TEXT NOT NULL UNIQUE,
                 name TEXT NOT NULL, email TEXT NOT NULL, note TEXT NOT NULL, features TEXT NOT NULL,
                 max_devices INTEGER NOT NULL, last_day INTEGER, check_in_days INTEGER,
-                suspended INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+                suspended INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, reference TEXT NOT NULL);
             CREATE INDEX licenses_by_product ON licenses(product);
+            CREATE INDEX licenses_by_reference ON licenses(reference);
+            CREATE TABLE revoked(product TEXT NOT NULL REFERENCES products(id), mac TEXT NOT NULL, PRIMARY KEY(product, mac));
             CREATE TABLE devices(
                 license TEXT NOT NULL REFERENCES licenses(id), mac TEXT NOT NULL, label TEXT NOT NULL,
                 activated INTEGER NOT NULL, last_seen INTEGER NOT NULL, offline INTEGER NOT NULL, serial INTEGER NOT NULL,
                 PRIMARY KEY(license, mac));
             CREATE INDEX devices_by_mac ON devices(mac);
-            CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, license TEXT NOT NULL, text TEXT NOT NULL);
+            CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, license TEXT NOT NULL, text TEXT NOT NULL, activation INTEGER NOT NULL DEFAULT 0);
             CREATE INDEX events_by_license ON events(license, id);
         " }
     ]
@@ -54,6 +59,8 @@ pub struct Record {
     pub check_in_days: Option<i64>
     pub suspended: bool
     pub created: i64
+    /// What the seller's own system calls the sale, or empty.
+    pub reference: str
 }
 
 @derive(sql.Row)
@@ -76,9 +83,10 @@ pub struct Draft {
     pub check_in_days: str = "30"
     pub features: str = ""
     pub note: str = ""
+    pub reference: str = ""
 }
 
-struct Checked { name: str, email: str, note: str, features: str, max_devices: i64, last_day: Option<i64>, check_in_days: Option<i64> }
+struct Checked { reference: str, name: str, email: str, note: str, features: str, max_devices: i64, last_day: Option<i64>, check_in_days: Option<i64> }
 
 fn now_s() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
 
@@ -102,6 +110,8 @@ pub fn add_product(name: str) -> str needs { license.Crypto, sql.Db, std.sys.Clo
 pub fn add_product_with(name: str, signing: str, content: str) -> str needs { sql.Db, std.sys.Clock } fails { Denied, sql.Error } {
     let title = name.trim()
     let id = slug(title)
+    // That is the address of the page for making one.
+    if id == "new" { id = "new-app" }
     if id.is_empty() || title.len() > 100 { fail denied(422, "bad_name", "Give the product a name with letters or numbers in it, of at most 100 characters.") }
     let now = now_s()
     let made = sql"INSERT INTO products(id, name, signing, content, created) VALUES($id, $title, $signing, $content, $now) ON CONFLICT DO NOTHING".exec()?
@@ -111,7 +121,7 @@ pub fn add_product_with(name: str, signing: str, content: str) -> str needs { sq
 
 /// The source file that tells the app whose licenses to accept.
 pub fn trust_file(p: Product, namespace_name: str) -> str needs { sql.Db } fails { sql.Error } {
-    let revoked = ["\"$id\"" for id in ids(sql"SELECT id FROM licenses WHERE product = ${p.id} AND suspended = 1 ORDER BY id")?]
+    let revoked = ["\"$id\"" for id in ids(sql"SELECT id FROM licenses WHERE product = ${p.id} AND suspended = 1 UNION SELECT mac AS id FROM revoked WHERE product = ${p.id} ORDER BY id")?]
     let out = "/// Whose licenses this version accepts. Made by the license server, so don't edit it by hand.\n"
     out.push("/// Nothing in here is secret.\nnamespace $namespace_name\n\n")
     out.push("const LICENSE_KEY: str = \"${public_text(p.signing)}\"\n")
@@ -147,41 +157,54 @@ pub fn record(id: str) -> Record needs { sql.Db } fails { Denied, sql.Error } {
     fail denied(404, "unknown_license", "There is no such license.")
 }
 
-/// Returns its id.
+/// Returns its id. The same reference again gives the license that was made for it, so that a sale
+/// that is reported twice doesn't make two.
 pub fn add_license(d: Draft) -> str needs { sql.Db, std.sys.Clock, std.sys.Random } fails { Denied, sql.Error } {
     let c = checked(d)?
     let p = product(d.product)?
     let id = random_text(8)?
     let key = random_text(25)?
     let now = now_s()
-    sql.tx_write(|mut tx: sql.Tx| -> () { provide { sql.InTx(tx.id()) } {
-        let _ = sql"INSERT INTO licenses(id, product, key, name, email, note, features, max_devices, last_day, check_in_days, created) VALUES($id, ${p.id}, $key, ${c.name}, ${c.email}, ${c.note}, ${c.features}, ${c.max_devices}, ${c.last_day}, ${c.check_in_days}, $now)".exec()?
+    sql.tx_write(|mut tx: sql.Tx| -> str { provide { sql.InTx(tx.id()) } {
+        if !c.reference.is_empty() {
+            if sql"SELECT id FROM licenses WHERE product = ${p.id} AND reference = ${c.reference}".scalar_opt<str>()? is .Some(made) { return made }
+        }
+        let _ = sql"INSERT INTO licenses(id, product, key, name, email, note, features, max_devices, last_day, check_in_days, created, reference) VALUES($id, ${p.id}, $key, ${c.name}, ${c.email}, ${c.note}, ${c.features}, ${c.max_devices}, ${c.last_day}, ${c.check_in_days}, $now, ${c.reference})".exec()?
         note(id, "Created")?
+        id.clone()
     } })?
-    id
 }
 
 pub fn change_license(id: str, d: Draft) needs { sql.Db, std.sys.Clock } fails { Denied, sql.Error } {
     let c = checked(d)?
-    let old = record(id)?
-    let _ = sql"UPDATE licenses SET name = ${c.name}, email = ${c.email}, note = ${c.note}, features = ${c.features}, max_devices = ${c.max_devices}, last_day = ${c.last_day}, check_in_days = ${c.check_in_days} WHERE id = $id".exec()?
-    if c.last_day != old.last_day { note(id, if c.last_day is .Some(day) { "Last day changed to ${license.day_text(day)}" } else { "Changed to never end" })? }
-    if c.max_devices != old.max_devices { note(id, "Allowed on ${c.max_devices} at once")? }
-    if c.features != old.features { note(id, if c.features.is_empty() { "Features removed" } else { "Features changed to ${c.features}" })? }
+    sql.tx_write(|mut tx: sql.Tx| -> () { provide { sql.InTx(tx.id()) } {
+        let old = record(id)?
+        let used = sql"SELECT count(*) FROM devices WHERE license = $id".scalar<i64>()?
+        if c.max_devices < old.max_devices && used > c.max_devices { fail denied(422, "bad_max_devices", "This license is used on $used Macs. Remove some of them first.") }
+        let _ = sql"UPDATE licenses SET name = ${c.name}, email = ${c.email}, note = ${c.note}, features = ${c.features}, max_devices = ${c.max_devices}, last_day = ${c.last_day}, check_in_days = ${c.check_in_days} WHERE id = $id".exec()?
+        if c.last_day != old.last_day { note(id, if c.last_day is .Some(day) { "Last day changed to ${license.day_text(day)}" } else { "Changed to never end" })? }
+        if c.max_devices != old.max_devices { note(id, "Allowed on ${c.max_devices} at once")? }
+        if c.features != old.features { note(id, if c.features.is_empty() { "Features removed" } else { "Features changed to ${c.features}" })? }
+    } })?
 }
 
 pub fn suspend(id: str, yes: bool) needs { sql.Db, std.sys.Clock } fails { Denied, sql.Error } {
-    if record(id)?.suspended == yes { return }
-    let _ = sql"UPDATE licenses SET suspended = $yes WHERE id = $id".exec()?
-    note(id, if yes { "Suspended" } else { "Allowed again" })?
+    sql.tx_write(|mut tx: sql.Tx| -> () { provide { sql.InTx(tx.id()) } {
+        if record(id)?.suspended != yes {
+            let _ = sql"UPDATE licenses SET suspended = $yes WHERE id = $id".exec()?
+            note(id, if yes { "Suspended" } else { "Allowed again" })?
+        }
+    } })?
 }
 
-/// Frees its place. The app on it works until its next check-in.
+/// Frees its place. The app on it works until its license runs out, and can't check in again.
 pub fn remove_device(id: str, mac: str) needs { sql.Db, std.sys.Clock } fails { Denied, sql.Error } {
-    let d = sql"SELECT mac, label, activated, last_seen, offline FROM devices WHERE license = $id AND mac = $mac".query_opt<Device>()?
-    let .Some(device) = d else { fail denied(404, "unknown_device", "This license isn't active on that Mac.") }
-    let _ = sql"DELETE FROM devices WHERE license = $id AND mac = $mac".exec()?
-    note(id, "Removed from ${device.label}")?
+    sql.tx_write(|mut tx: sql.Tx| -> () { provide { sql.InTx(tx.id()) } {
+        let label = sql"SELECT label FROM devices WHERE license = $id AND mac = $mac".scalar_opt<str>()?
+        let .Some(name) = label else { fail denied(404, "unknown_device", "This license isn't active on that Mac.") }
+        let _ = sql"DELETE FROM devices WHERE license = $id AND mac = $mac".exec()?
+        note(id, "Removed from $name")?
+    } })?
 }
 
 pub fn devices(id: str) -> Vec<Device> needs { sql.Db } fails { sql.Error } {
@@ -190,64 +213,96 @@ pub fn devices(id: str) -> Vec<Device> needs { sql.Db } fails { sql.Error } {
 
 /// What an app sends, or a customer who can't go online.
 @derive(std.Json)
-pub struct Activation { pub product: str = "", pub key: str = "", pub mac: str = "", pub label: str = "" }
+pub struct Activation {
+    pub product: str = ""
+    pub key: str = ""
+    pub mac: str = ""
+    pub label: str = ""
+    /// The app asks by itself, for a Mac that was activated before. That never takes a new place.
+    pub check_in: bool = false
+}
 
-/// Makes the license for a Mac that has the key. The same Mac can ask as often as it likes, which
-/// is how it checks in.
+/// Who wants a license for a Mac.
+enum By { Customer, App, Seller }
+
+/// Makes the license for a Mac that has the key. The same Mac can ask as often as it likes.
 pub fn activate(a: Activation) -> str needs { license.Crypto, sql.Db, std.sys.Clock } fails { Denied, license.CryptoFailed, sql.Error } {
-    let key = tidy_key(a.key)
-    let found = sql"SELECT * FROM licenses WHERE key = $key AND product = ${a.product}".query_opt<Record>()?
-    // The same answer for a wrong key and a key of another product, which tells a guesser nothing.
-    let .Some(r) = found else { fail denied(404, "unknown_key", "That license key isn't right. Check it for typing mistakes.") }
-    issue(r, a.mac, a.label, false)?
+    issue(license_with(a)?, a.mac, a.label, if a.check_in { .App } else { .Customer })?
 }
 
 /// The same by hand, for a Mac that never goes online. It has no check-ins.
 pub fn activate_offline(id: str, mac: str, label: str) -> str needs { license.Crypto, sql.Db, std.sys.Clock } fails { Denied, license.CryptoFailed, sql.Error } {
-    issue(record(id)?, mac, label, true)?
+    issue(id, mac, label, .Seller)?
 }
 
+/// Fine if it was done before: the first answer may not have arrived.
 pub fn deactivate(a: Activation) needs { sql.Db, std.sys.Clock } fails { Denied, sql.Error } {
-    let key = tidy_key(a.key)
-    let .Some(r) = sql"SELECT * FROM licenses WHERE key = $key AND product = ${a.product}".query_opt<Record>()? else {
-        fail denied(404, "unknown_key", "That license key isn't right. Check it for typing mistakes.")
+    let id = license_with(a)?
+    let offline = sql"SELECT offline FROM devices WHERE license = $id AND mac = ${a.mac.trim()}".scalar_opt<bool>()? ?? false
+    // Its license never runs out, so the place isn't the customer's to give away.
+    if offline { fail denied(403, "offline_device", "This Mac has a license that works offline. Only whoever you got it from can free its place.") }
+    try { remove_device(id, a.mac.trim())? } catch {
+        Denied { code, status, message } => if code != "unknown_device" { fail denied(status, code, message) }
+        _ => ?
     }
-    remove_device(r.id, a.mac.trim())?
 }
 
-fn issue(r: Record, mac_text: str, label_text: str, offline: bool) -> str needs { license.Crypto, sql.Db, std.sys.Clock } fails { Denied, license.CryptoFailed, sql.Error } {
+/// The id of the license with this key.
+fn license_with(a: Activation) -> str needs { sql.Db } fails { Denied, sql.Error } {
+    let key = tidy_key(a.key)
+    if sql"SELECT id FROM licenses WHERE key = $key AND product = ${a.product}".scalar_opt<str>()? is .Some(id) { return id }
+    // The same answer for a wrong key and a key of another product, which tells a guesser nothing.
+    fail denied(404, "unknown_key", "That license key isn't right. Check it for typing mistakes.")
+}
+
+/// All of it in one transaction, so that nothing is decided by what has changed since, and no place
+/// is taken by a license that couldn't be made.
+fn issue(id: str, mac_text: str, label_text: str, by: By) -> str needs { license.Crypto, sql.Db, std.sys.Clock } fails { Denied, license.CryptoFailed, sql.Error } {
     let .Some(public) = license.read_mac_code(mac_text) else { fail denied(422, "bad_mac", "That isn't a complete Mac code. It starts with MAC-.") }
     let mac = license.code_of(public)
-    let p = product(r.product)?
-    let now = now_s()
-    if r.suspended { fail denied(403, "suspended", "This license has been suspended. Contact whoever you got it from.") }
-    if r.last_day is .Some(day) && license.is_over(day, now) { fail denied(403, "ended", "This license ended after ${license.day_text(day)}.") }
-    let unlock = license.Crypto.seal(public, secret(p.content)) catch {
-        license.CryptoFailed { .. } => fail denied(422, "bad_mac", "That Mac code is damaged. Copy it again.")
-    }
+    let offline = by is .Seller
     let label = short(if label_text.trim().is_empty() { "a Mac" } else { label_text.trim() }, 80)
-
-    let serial = sql.tx_write(|mut tx: sql.Tx| -> i64 { provide { sql.InTx(tx.id()) } {
+    let now = now_s()
+    sql.tx_write(|mut tx: sql.Tx| -> str { provide { sql.InTx(tx.id()) } {
+        let r = record(id)?
+        let p = product(r.product)?
+        if r.suspended || sql"SELECT count(*) FROM revoked WHERE product = ${p.id} AND mac = $mac".scalar<i64>()? > 0 { fail denied(403, "suspended", "This license has been suspended. Contact whoever you got it from.") }
+        if r.last_day is .Some(day) && license.is_over(day, now) { fail denied(403, "ended", "This license ended after ${license.day_text(day)}.") }
+        let unlock = license.Crypto.seal(public, secret(p.content)) catch {
+            license.CryptoFailed { .. } => fail denied(422, "bad_mac", "That Mac code is damaged. Copy it again.")
+        }
         let last = sql"SELECT max(serial) FROM devices WHERE mac = $mac".scalar_opt<i64>()? ?? 0
         let serial = std.num.max(now, last + 1)
-        let known = sql"UPDATE devices SET last_seen = $now, label = $label, offline = $offline, serial = $serial WHERE license = ${r.id} AND mac = $mac".exec()?
-        if known == 0 {
-            let used = sql"SELECT count(*) FROM devices WHERE license = ${r.id}".scalar<i64>()?
-            if used >= r.max_devices { fail denied(403, "too_many_devices", if r.max_devices == 1 { "This license is already used on another Mac." } else { "This license is already used on ${r.max_devices} Macs." }) }
-            let _ = sql"INSERT INTO devices(license, mac, label, activated, last_seen, offline, serial) VALUES(${r.id}, $mac, $label, $now, $now, $offline, $serial)".exec()?
-            note(r.id, if offline { "License made for $label, which works offline" } else { "Activated on $label" })?
-        }
-        serial
-    } })?
+        let known = sql"UPDATE devices SET last_seen = $now, label = $label, offline = $offline, serial = $serial WHERE license = $id AND mac = $mac".exec()?
+        if known == 0 { take_place(r, mac, label, by, now, serial)? }
 
-    let check_in: Option<i64> = if offline { .None } else if r.check_in_days is .Some(days) { .Some(now / DAY + days) } else { .None }
-    // Whichever comes first is the last day this file works.
-    let sooner = if check_in is .Some(c) { if r.last_day is .Some(day) { c < day } else { true } } else { false }
-    let l = license.License {
-        id: r.id.clone(), name: r.name.clone(), issued: now, serial, last_day: if sooner { check_in } else { r.last_day }, check_in: sooner
-        features: features_of(r), mac: move mac, unlock: license.encoded(unlock)
+        let check_in: Option<i64> = if offline { .None } else if r.check_in_days is .Some(days) { .Some(now / DAY + days) } else { .None }
+        // Whichever comes first is the last day this file works.
+        let sooner = if check_in is .Some(c) { if r.last_day is .Some(day) { c < day } else { true } } else { false }
+        let l = license.License {
+            id: r.id.clone(), name: r.name.clone(), issued: now, serial, last_day: if sooner { check_in } else { r.last_day }, check_in: sooner
+            features: features_of(r), mac: mac.clone(), unlock: license.encoded(unlock)
+        }
+        l.to_text(secret(p.signing))?
+    } })?
+}
+
+/// Adds a Mac to the license, if there is room for it.
+fn take_place(r: Record, mac: str, label: str, by: By, now: i64, serial: i64) needs { sql.Db } fails { Denied, sql.Error } {
+    if by is .App { fail denied(403, "removed", "This Mac was removed from the license. Enter the license key again to use it here.") }
+    let used = sql"SELECT count(*) FROM devices WHERE license = ${r.id}".scalar<i64>()?
+    if used >= r.max_devices { fail denied(403, "too_many_devices", if r.max_devices == 1 { "This license is already used on another Mac." } else { "This license is already used on ${r.max_devices} Macs." }) }
+    let offline = by is .Seller
+    if !offline {
+        // A Mac that was left goes on working until its next check-in, or for good if it has none.
+        // Without a limit, one place would be enough for any number of them.
+        let since = if r.check_in_days is .None { 0 } else { now - MOVE_DAYS * DAY }
+        let moves = sql"SELECT count(*) FROM events WHERE license = ${r.id} AND activation = 1 AND at > $since".scalar<i64>()?
+        if moves >= r.max_devices + MOVES { fail denied(403, "too_many_moves", "This license was moved to other Macs too often. Try again in a few days, or contact whoever you got it from.") }
     }
-    l.to_text(secret(p.signing))?
+    let _ = sql"INSERT INTO devices(license, mac, label, activated, last_seen, offline, serial) VALUES(${r.id}, $mac, $label, $now, $now, $offline, $serial)".exec()?
+    let text = if offline { "License made for $label, which works offline" } else { "Activated on $label" }
+    let _ = sql"INSERT INTO events(at, license, text, activation) VALUES($now, ${r.id}, $text, ${!offline})".exec()?
 }
 
 pub fn features_of(r: Record) -> Vec<str> { [f.trim() for f in r.features.split(",") if !f.trim().is_empty()] }
@@ -261,15 +316,16 @@ pub fn standing_of(r: Record, now: i64) -> Standing {
 fn checked(d: Draft) -> Checked needs {} fails { Denied } {
     let name = d.name.trim()
     if name.is_empty() || name.len() > 200 { fail denied(422, "bad_name", "Fill in who the license is for, in at most 200 characters.") }
-    if d.email.len() > 200 || d.note.len() > 4000 || d.features.len() > 1000 { fail denied(422, "too_long", "One of the fields is too long.") }
-    let max_devices = whole(d.max_devices, 1, 100_000) ?? 0
-    if max_devices == 0 { fail denied(422, "bad_max_devices", "The number of Macs has to be from 1 to 100000.") }
+    if d.email.len() > 200 || d.note.len() > 4000 || d.features.len() > 1000 || d.reference.len() > 200 { fail denied(422, "too_long", "One of the fields is too long.") }
+    let max_devices = whole(d.max_devices, 1, 10_000) ?? 0
+    if max_devices == 0 { fail denied(422, "bad_max_devices", "The number of Macs has to be from 1 to 10000.") }
     let last_day: Option<i64> = if d.last_day.trim().is_empty() { .None } else { license.read_day(d.last_day) }
     if last_day is .None && !d.last_day.trim().is_empty() { fail denied(422, "bad_last_day", "Write the last day like 2027-03-09, or leave it empty.") }
     let check_in_days: Option<i64> = if d.check_in_days.trim().is_empty() { .None } else { whole(d.check_in_days, 1, 3650) }
     if check_in_days is .None && !d.check_in_days.trim().is_empty() { fail denied(422, "bad_check_in_days", "Check-in days have to be from 1 to 3650, or empty.") }
     let features = std.text.join([f.trim() for f in d.features.split(",") if !f.trim().is_empty()], ", ")
-    Checked { name: move name, email: d.email.trim(), note: d.note.trim(), features: move features, max_devices, last_day, check_in_days }
+    if features.len() > 1000 { fail denied(422, "too_long", "One of the fields is too long.") }
+    Checked { reference: d.reference.trim(), name: move name, email: d.email.trim(), note: d.note.trim(), features: move features, max_devices, last_day, check_in_days }
 }
 
 priv fn whole(text: str, low: i64, high: i64) -> Option<i64> {

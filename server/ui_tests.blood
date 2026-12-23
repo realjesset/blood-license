@@ -93,7 +93,7 @@ test "an empty list says what to do next, and an empty search how to get back" {
 
 test "suspending says when it reaches a Mac and which Macs it never reaches" {
     let checks_in = license_page(frame(.Licenses), LicensePage { check_in_days: "30", ..evil_license() })
-    assert has(checks_in, "at its next check-in, at most 30 days from now, and never reaches one with an offline license")
+    assert has(checks_in, "when its days without a check-in are over, about 30 days from now at the latest, and never reaches one with an offline license")
     assert has(checks_in, "/suspend\" data-confirm=") && !has(checks_in, "/allow\"")
     let never = license_page(frame(.Licenses), LicensePage { check_in_days: "", ..evil_license() })
     assert has(never, "never checks in, so suspending doesn’t reach a Mac that already has it")
@@ -109,7 +109,7 @@ test "removing a Mac or a token asks first, and says what an offline Mac keeps" 
         ],
         ..evil_license()
     })
-    assert has(page, "data-confirm=\"Remove Studio Mac?\" data-confirm-text=\"The app on it stops at its next check-in")
+    assert has(page, "data-confirm=\"Remove Studio Mac?\" data-confirm-text=\"Its place is free for another Mac now.")
     assert has(page, "data-confirm=\"Remove Unnamed Mac?\" data-confirm-text=\"This Mac never checks in, so the license it has keeps working.")
     assert has(page, "name=\"mac\" value=\"MAC-OFFLINE-0123456789\"") && has(page, ">…23456789</code>") && has(page, "Never checks in")
     let settings = settings_page(frame(.Settings), SettingsPage { tokens: [TokenRow { id: "t1", name: "Store", created: "2026-03-09", last_used: "" }], version: "1" })

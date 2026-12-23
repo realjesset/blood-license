@@ -75,6 +75,9 @@ test "the API makes licenses for a token and activates them for a key" {
         let p = product("app")?
         assert license.read(std.json.decode<Activated>(text_of(r))?.license, license.public_half(secret(p.signing))) is .Some(_)
         assert text_of(call("/v1/licenses/${l.id}", token, "")).contains("Studio")
+        let list = text_of(call("/v1/licenses", token, ""))
+        assert list.contains("\"device_count\":1") && !list.contains("Studio")
+        assert call("/v1/licenses", token, "{\"product\":\"app\",\"name\":\"A\",\"features\":[\"a,b\"]}").status == 422
         assert call("/v1/licenses/${l.id}/suspend", token, "{}").status == 200
         let refused = call("/v1/activate", "", ask)
         assert refused.status == 403 && text_of(refused).contains("\"suspended\"")

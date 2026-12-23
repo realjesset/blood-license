@@ -80,7 +80,7 @@ priv fn mac_row(mut b: http.HtmlBuf, f: Frame, license_id: str, d: DeviceRow) {
     end_cell(mut b)
     asking_form(mut b, f, address("/licenses/", license_id, "/devices/remove"), Ask {
         question: "Remove $name?"
-        what_happens: if d.offline { "This Mac never checks in, so the license it has keeps working. Removing it only frees its place for another Mac." } else { "The app on it stops at its next check-in, and its place is free for another Mac." }
+        what_happens: if d.offline { "This Mac never checks in, so the license it has keeps working. Removing it only frees its place for another Mac." } else { "Its place is free for another Mac now. The app on it can’t check in any more, and stops when the days it has left are over. Someone who has the license key can add it again, so suspend the license to keep them out." }
         button: "Remove Mac"
     })
     hidden(mut b, "mac", d.mac)
@@ -124,7 +124,7 @@ priv fn standing_panel(mut b: http.HtmlBuf, f: Frame, p: LicensePage) {
     b.raw("</p>")
     if p.standing == .Suspended {
         post_form(mut b, f, address("/licenses/", p.id, "/allow"), "")
-        b.raw("<button class=\"button\">Allow again</button></form><p class=\"hint\">The app works again on each Mac once it checks in.</p>")
+        b.raw("<button class=\"button\">Allow again</button></form><p class=\"hint\">The app works again on each Mac once it checks in. Versions of your app that you built with a trust file from while it was suspended go on refusing it. Make a new license for those.</p>")
     } else {
         asking_form(mut b, f, address("/licenses/", p.id, "/suspend"), Ask {
             question: "Suspend the license of ${p.name}?"
@@ -154,7 +154,7 @@ priv fn reach(check_in_days: str) -> str {
         return "This license never checks in, so suspending doesn’t reach a Mac that already has it. It only keeps new Macs out."
     }
     let days = if check_in_days == "1" { "1 day" } else { "$check_in_days days" }
-    "Suspending reaches a Mac at its next check-in, at most $days from now, and never reaches one with an offline license."
+    "Suspending reaches a Mac when its days without a check-in are over, about $days from now at the latest, and never reaches one with an offline license."
 }
 
 priv fn history_panel(mut b: http.HtmlBuf, rows: Vec<EventRow>) {

@@ -40,5 +40,6 @@ says "suspended" app two activate "$key"
 says "Licensed to Smoke" app two
 seller -d '{}' "$at/v1/licenses/$id/allow"
 says "Licensed to Smoke" app two activate "$key"
-[ -z "$(find "$work/one" "$work/two" -name 'request-*')" ] || fail "a request was left behind"
+[ -z "$(find "$work/one" "$work/two" -name 'request*')" ] || fail "a request was left behind"
+[ "$(stat -f %Lp "$work/two/license-key")" = 600 ] || fail "others can read the license key"
 echo "e2e: ok"

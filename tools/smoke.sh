@@ -12,7 +12,11 @@ trap 'kill $pid 2>/dev/null || true; rm -rf "$work"' EXIT
 at="http://127.0.0.1:$port"
 for _ in $(seq 40); do curl -fs "$at/health" > /dev/null && break; sleep 0.25; done
 fail() { echo "FAILED: $*" >&2; cat "$work/log" >&2; exit 1; }
-password=$(sed -n 's/.*shown this once: //p' "$work/log")
+grep -q 'no password' "$work/log" || fail "it didn't say that a password is needed"
+password=$("$server" password 2>&1 | sed -n 's/.*password is //p')
+! grep -q "$password" "$work/log" || fail "the password is in the log"
+if BLOOD_LICENSE_LISTEN=127.0.0.1:4198 "$server" serve 2> "$work/second"; then fail "two servers share a database"; fi
+grep -q "already running" "$work/second" || fail "a second server gave another reason: $(cat "$work/second")"
 jar="$work/jar"
 page() { curl -fs -b "$jar" -c "$jar" "$at$1"; }
 post() { path=$1; shift; curl -s -o "$work/out" -w '%{http_code}' -b "$jar" -c "$jar" --data-urlencode "form_token=$token" "$@" "$at$path"; }

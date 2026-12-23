@@ -22,12 +22,13 @@
 static EVP_PKEY *load(const uint8_t *bytes, size_t len, int private) {
     if (len != (private ? PUBLIC + PRIVATE : PUBLIC) || bytes[0] != 4) return NULL;
     EVP_PKEY *key = NULL;
-    BIGNUM *secret = private ? BN_bin2bn(bytes + PUBLIC, PRIVATE, NULL) : NULL;
+    BIGNUM *secret = private ? BN_secure_new() : NULL;
     OSSL_PARAM_BLD *build = OSSL_PARAM_BLD_new();
     OSSL_PARAM *params = NULL;
     EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
     EVP_PKEY_CTX *check = NULL;
-    if (!build || !ctx || (private && !secret)) goto done;
+    // A number marked as secure makes OpenSSL wipe the copies it takes.
+    if (!build || !ctx || (private && (!secret || !BN_bin2bn(bytes + PUBLIC, PRIVATE, secret)))) goto done;
     if (!OSSL_PARAM_BLD_push_utf8_string(build, OSSL_PKEY_PARAM_GROUP_NAME, "prime256v1", 0)) goto done;
     if (!OSSL_PARAM_BLD_push_octet_string(build, OSSL_PKEY_PARAM_PUB_KEY, bytes, PUBLIC)) goto done;
     if (secret && !OSSL_PARAM_BLD_push_BN(build, OSSL_PKEY_PARAM_PRIV_KEY, secret)) goto done;

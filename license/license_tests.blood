@@ -175,7 +175,11 @@ test "time goes on for a license while the clock stays set back" {
         // Set back five years, once. The days still pass.
         let back = start - 1825 * DAY
         assert check_at(desk, back) is .Valid(_)
-        for day in 1..9i64 { assert check_at(desk, back + day * DAY) is .Valid(_) }
+        for day in 1..9i64 {
+            assert check_at(desk, back + day * DAY) is .Valid(_)
+            // Not five years, or the app would never ask for a new one in time.
+            assert provide { At(back + day * DAY) } { desk.days_left() } == .Some(10 - day)
+        }
         assert check_at(desk, back + 13 * DAY) is .Expired(_)
         // Being put right again costs an honest user nothing.
         let other = Desk.new(dir.join("other")?, Trust { key: public_half(signing).to_vec() })

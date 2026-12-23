@@ -17,14 +17,14 @@ It is one program with one database file, and runs on Linux and macOS. It needs 
 2. On the machine:
 
    ```sh
-   git clone --branch v0.2.0 https://github.com/realjesset/blood-license.git
+   git clone --branch v0.2.0 https://github.com/realjesset/blood-license.git # x-release-please-version
    cd blood-license/deploy
    echo "DOMAIN=licenses.example.com" > .env
    docker compose up -d
-   docker compose logs server
+   docker compose exec server blood-license-server password
    ```
 
-   The first build takes a few minutes. The log shows the password for the web page, **this once**.
+   The first build takes a few minutes. The last command makes the password for the web page and shows it, **this once**.
 3. Open `https://licenses.example.com` and log in. Caddy gets the certificate by itself.
 
 To update, check out the new version and run `docker compose up -d --build`.
@@ -36,10 +36,11 @@ You need glibc 2.36 or newer, such as Debian 12 or Ubuntu 24.04.
 1. Build it, on this machine or one like it:
 
    ```sh
-   sudo apt install clang curl git libssl-dev
+   sudo apt install clang curl git libssl-dev lld
    curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.20/tools/install/install.sh && sh install.sh --version 0.0.20
    export PATH="$HOME/.blood/bin:$PATH"
-   git clone --branch v0.2.0 https://github.com/realjesset/blood-license.git && cd blood-license
+   git clone --branch v0.2.0 https://github.com/realjesset/blood-license.git # x-release-please-version
+   cd blood-license
    blood pkg fetch && blood build server.main -o build/blood-license-server
    ```
 
@@ -48,11 +49,14 @@ You need glibc 2.36 or newer, such as Debian 12 or Ubuntu 24.04.
 
    ```sh
    sudo install build/blood-license-server /usr/local/bin/
+   sudo useradd --system --home-dir /var/lib/blood-license --shell /usr/sbin/nologin blood-license
    sudo install -m 644 deploy/blood-license-server.service /etc/systemd/system/
    echo "BLOOD_LICENSE_ADDRESS=https://licenses.example.com" | sudo tee /etc/blood-license.env
    sudo systemctl enable --now blood-license-server
-   sudo journalctl -u blood-license-server
+   sudo -u blood-license blood-license-server password
    ```
+
+   The last command shows the password for the web page, **this once**. If something is wrong, `sudo journalctl -u blood-license-server` says what.
 3. Put HTTPS in front. With [Caddy](https://caddyserver.com/docs/install), this is the whole `/etc/caddy/Caddyfile`:
 
    ```
@@ -71,7 +75,9 @@ Use `deploy/Dockerfile`, and give it:
 - **exactly one** instance. Two can't share the database
 - `/health` as the health check
 
-The disk has to belong to user 10001, or the server says that it can't open its folder.
+The container starts as root to take over the disk, and then runs as a user without rights. Don't set another user. For the password, run `blood-license-server password` in the platform's console.
+
+When the platform updates it, the old one has to stop before the new one starts. The new one refuses to run until then.
 
 ## On your own Mac
 
@@ -79,7 +85,9 @@ The disk has to belong to user 10001, or the server says that it can't open its 
 brew install openssl
 blood build server.main -o build/blood-license-server
 mkdir -m 700 /tmp/licenses
-BLOOD_LICENSE_DATA=/tmp/licenses build/blood-license-server serve
+export BLOOD_LICENSE_DATA=/tmp/licenses
+build/blood-license-server password
+build/blood-license-server serve
 ```
 
 ## Settings
@@ -94,25 +102,53 @@ BLOOD_LICENSE_DATA=/tmp/licenses build/blood-license-server serve
 
 **The database holds your secret keys and every license. If you lose it, no app you shipped can be licensed again.** Whoever has a copy can make licenses, so keep backups private.
 
-Stop the server before copying the folder, so that the copy is complete:
+Stop the server before copying the folder, so that the copy is complete. Keep the copy out of the `blood-license` folder:
 
 ```sh
 # Docker, from the deploy folder
 docker compose stop server
-docker compose cp server:/var/lib/blood-license ./backup-$(date +%F)
+docker compose cp server:/var/lib/blood-license ~/blood-license-backup-$(date +%F)
 docker compose start server
 
 # Linux service
 sudo systemctl stop blood-license-server
-sudo cp -a /var/lib/private/blood-license ./backup-$(date +%F)
+sudo cp -a /var/lib/blood-license ~/blood-license-backup-$(date +%F)
 sudo systemctl start blood-license-server
 ```
 
-It is away for a second or two. Apps don't notice, because they only check in now and then. To restore, stop the server, put the folder back, and start it. Try that once before you need it.
+It is away for a second or two. Apps don't notice, because they only check in now and then. To restore:
+
+```sh
+# Docker, from the deploy folder. It takes over the files when it starts.
+docker compose stop server
+docker compose cp ~/blood-license-backup-2027-01-31/. server:/var/lib/blood-license
+docker compose start server
+
+# Linux service
+sudo systemctl stop blood-license-server
+sudo rm -r /var/lib/blood-license
+sudo cp -a ~/blood-license-backup-2027-01-31 /var/lib/blood-license
+sudo systemctl start blood-license-server
+```
+
+Try that once before you need it. Macs that were activated after the backup have to enter their key again.
 
 ## Everyday things
 
-- **Lost the password?** `blood-license-server password` makes a new one and logs everyone out. With Docker: `docker compose exec server blood-license-server password`.
-- **Moving from the tool on your Mac?** Copy the folder with your keys to the server, run `blood-license-server import "Your App" FOLDER`, and delete the copy. Apps you have shipped then accept licenses from the server.
+- **Lost the password?** Run the command that made it again. It logs everyone out. API tokens go on working, so if someone else got in, also remove those you don't know.
+- **Moving from the tool on your Mac?** Copy the folder with your keys to the server, import it, and delete the copy. Apps you have shipped then accept licenses from the server, and Macs you revoked stay revoked. The server can't allow those again, so do that in the tool first.
+
+  ```sh
+  # Docker, from the deploy folder
+  docker compose cp "Your App" server:/var/lib/blood-license/import
+  docker compose exec server blood-license-server import "Your App" /var/lib/blood-license/import
+  docker compose exec server rm -r /var/lib/blood-license/import
+
+  # Linux service
+  sudo cp -r "Your App" /var/lib/blood-license/import && sudo chown -R blood-license /var/lib/blood-license/import
+  sudo -u blood-license blood-license-server import "Your App" /var/lib/blood-license/import
+  sudo rm -r /var/lib/blood-license/import
+  ```
+
 - **Too many requests?** The server doesn't limit them itself. License keys and passwords are far too long to guess, but if someone floods it, limit requests in the proxy.
 - **Privacy:** it stores what you type about customers, the name each Mac sends, and when it was last seen. It keeps no addresses, and sends nothing anywhere.

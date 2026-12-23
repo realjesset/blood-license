@@ -18,7 +18,7 @@ const PAGES: [(http.Method, str); 30] = [
 const TOKEN_ROUTES: [str; 2] = ["/tokens", "/tokens/remove"]
 
 
-pub layer Site(config: Config): http.App needs { license.Crypto, sql.Db, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+pub layer Site(config: Config): http.App needs { license.Crypto, sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         for i in 0..PAGES.len() { b.add(PAGES[i].0, PAGES[i].1, i.to_u32())? }
         for i in 0..TOKEN_ROUTES.len() { b.add(.Post, TOKEN_ROUTES[i], (PAGES.len() + i).to_u32())? }
@@ -32,6 +32,7 @@ pub layer Site(config: Config): http.App needs { license.Crypto, sql.Db, std.sys
         let path = if at < PAGES.len() { PAGES[at].1 } else { TOKEN_ROUTES[at - PAGES.len()] }
         let is_api = path.starts_with("/v1/")
         let answer = try {
+            if req.method() is .Post { keep_commits()? }
             if is_api { api(req, path)? } else { site(config, req, path)? }
         } catch {
             Denied { status, code, message } => if is_api { http.Response.error_json(status, code, message) } else { http.Response.html(status, message_page("That didn't work", message)) }
@@ -95,7 +96,8 @@ fn value(form: Vec<(str, str)>, key: str) -> str { http.Form.get_cloned(form, ke
 fn login(config: Config, is_post: bool, form: Vec<(str, str)>) -> http.Response needs { license.Crypto, sql.Db, std.sys.Clock, std.sys.Random } fails { Denied, license.CryptoFailed, sql.Error } {
     if !is_post { return http.Response.html(200, login_page(LoginPage { form_token: "" })) }
     let .Some(secret) = log_in(value(form, "password"))? else {
-        return http.Response.html(403, login_page(LoginPage { problem: "That password isn't right.", form_token: "" }))
+        let problem = if has_password()? { "That password isn't right." } else { "There is no password yet. Make one on the server with: blood-license-server password" }
+        return http.Response.html(403, login_page(LoginPage { problem, form_token: "" }))
     }
     to("/licenses").with_added_header("set-cookie", cookie(config, secret, SESSION_S.to_u64()))
 }
@@ -113,7 +115,7 @@ fn notice(done: str) -> str {
     match done {
         "created" => "License created."
         "saved" => "Saved."
-        "suspended" => "Suspended. Macs that go online stop at their next check-in."
+        "suspended" => "Suspended. Macs that go online can't check in any more."
         "allowed" => "Allowed again."
         "removed" => "Device removed."
         "token-removed" => "Token removed. Whatever used it has no access any more."
@@ -188,7 +190,7 @@ fn licenses_view(form: Vec<(str, str)>, page: u64) -> LicensesPage needs { sql.D
         for p in all { if p.id == r.product { name = p.name.clone() } }
         rows.push(LicenseRow { id: r.id.clone(), name: r.name.clone(), email: r.email.clone(), product: move name, standing: standing_of(r, now), devices: count_devices(.Some(r.id.clone()))?, max_devices: r.max_devices.to_u64(), last_day: last_day_text(r) })
     }
-    LicensesPage { products: move all, query: move query, product: move only, standing, rows: move rows, total: found.total, page, pages: pages(found.total), active: count_standing(.Active)? + count_standing(.EndsSoon)?, ends_soon: count_standing(.EndsSoon)?, devices: count_devices(.None)? }
+    LicensesPage { products: move all, query: move query, product: move only, standing, rows: move rows, total: found.total, page, pages: pages(found.total), active: count_standing(.Active)?, ends_soon: count_standing(.EndsSoon)?, devices: count_devices(.None)? }
 }
 
 fn last_day_text(r: Record) -> str { if r.last_day is .Some(day) { license.day_text(day) } else { "" } }

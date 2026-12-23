@@ -13,8 +13,9 @@ FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libssl3t64 && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /var/lib/blood-license license \
     && install -d -m 700 -o license -g license /var/lib/blood-license
-COPY --from=build /blood-license-server /usr/local/bin/blood-license-server
-USER license
+COPY --from=build /blood-license-server /usr/local/lib/blood-license-server
+COPY deploy/entrypoint.sh /usr/local/bin/blood-license-server
+# It starts as root only to take over the disk, and runs as `license`.
 VOLUME /var/lib/blood-license
 # Inside a container it has to listen everywhere. Don't publish this port without HTTPS in front.
 ENV BLOOD_LICENSE_LISTEN=0.0.0.0:4180

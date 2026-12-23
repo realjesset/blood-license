@@ -7,12 +7,14 @@ const COOKIE: str = "session"
 
 fn hash(text: str) -> str needs { license.Crypto } fails { license.CryptoFailed } { license.encoded(license.Crypto.hash(std.bytes.of_str(text))?) }
 
-/// Makes a new password for the web page, and ends every session.
+/// Makes a new password for the web page, and ends every session with the old one.
 pub fn new_password() -> str needs { license.Crypto, sql.Db, std.sys.Random } fails { Denied, license.CryptoFailed, sql.Error } {
     let password = shown_key(random_text(30)?)
     let h = hash(tidy_key(password))?
-    let _ = sql"INSERT INTO settings(name, value) VALUES('password', $h) ON CONFLICT(name) DO UPDATE SET value = $h".exec()?
-    log_out_everywhere()?
+    sql.tx_write(|mut tx: sql.Tx| -> () { provide { sql.InTx(tx.id()) } {
+        let _ = sql"INSERT INTO settings(name, value) VALUES('password', $h) ON CONFLICT(name) DO UPDATE SET value = $h".exec()?
+        log_out_everywhere()?
+    } })?
     password
 }
 
@@ -21,14 +23,18 @@ pub fn has_password() -> bool needs { sql.Db } fails { sql.Error } { sql"SELECT 
 /// The secret of a new session, or `.None` if the password is wrong.
 pub fn log_in(password: str) -> Option<str> needs { license.Crypto, sql.Db, std.sys.Clock, std.sys.Random } fails { Denied, license.CryptoFailed, sql.Error } {
     let given = hash(tidy_key(password))?
-    let .Some(right) = sql"SELECT value FROM settings WHERE name = 'password'".scalar_opt<str>()? else { return .None }
-    if !std.crypto.ct_eq(std.bytes.of_str(given), std.bytes.of_str(right)) { return .None }
     let secret = random_text(40)?
     let h = hash(secret)?
     let now = now_s()
-    let _ = sql"DELETE FROM sessions WHERE ends <= $now".exec()?
-    let _ = sql"INSERT INTO sessions(hash, ends) VALUES($h, ${now + SESSION_S})".exec()?
-    .Some(move secret)
+    // Together, so that no session with an old password can outlive it.
+    let right = sql.tx_write(|mut tx: sql.Tx| -> bool { provide { sql.InTx(tx.id()) } {
+        let .Some(stored) = sql"SELECT value FROM settings WHERE name = 'password'".scalar_opt<str>()? else { return false }
+        if !std.crypto.ct_eq(std.bytes.of_str(given), std.bytes.of_str(stored)) { return false }
+        let _ = sql"DELETE FROM sessions WHERE ends <= $now".exec()?
+        let _ = sql"INSERT INTO sessions(hash, ends) VALUES($h, ${now + SESSION_S})".exec()?
+        true
+    } })?
+    if right { .Some(move secret) } else { .None }
 }
 
 pub fn is_logged_in(secret: str) -> bool needs { license.Crypto, sql.Db, std.sys.Clock } fails { license.CryptoFailed, sql.Error } {
@@ -67,6 +73,8 @@ pub fn tokens() -> Vec<Token> needs { sql.Db } fails { sql.Error } { sql"SELECT 
 pub fn remove_token(id: str) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM tokens WHERE id = $id".exec()? }
 
 pub fn is_token(token: str) -> bool needs { license.Crypto, sql.Db, std.sys.Clock } fails { license.CryptoFailed, sql.Error } {
+    // Strangers needn't get as far as the database.
+    if !token.starts_with("blt_") { return false }
     let h = hash(token)?
     let now = now_s()
     sql"UPDATE tokens SET last_used = $now WHERE hash = $h".exec()? > 0
