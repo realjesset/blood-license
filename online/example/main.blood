@@ -17,6 +17,12 @@ fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env,
     let server = license.online.Server { address: std.sys.Env.var_non_empty("EXAMPLE_SERVER") ?? "http://127.0.0.1:4180", product: "example" }
     let _: Option<str> = try desk.mac_code()
 
+    // For tools/e2e.sh.
+    if args == ["--mac"] {
+        std.sys.Stdio.write_out(std.bytes.of_str(desk.mac_code()?))?
+        return 0
+    }
+
     let outcome: Option<license.online.Outcome> = if args.len() == 2 && args[0] == "activate" {
         .Some(license.online.activate(desk, server, args[1], "Example Mac")?)
     } else if args == ["deactivate"] {

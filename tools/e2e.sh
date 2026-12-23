@@ -102,6 +102,24 @@ other=$(curl -fs -H "Authorization: Bearer $(cat "$work/token")" -d '{"product":
 says "Licensed to Second" app two activate "$other"
 says "Licensed to Smoke" app one activate "$key"
 says "needs a license" app one deactivate
+# Also if the app was stopped before it could, or the server didn't hear it.
+says "Licensed to Smoke" app two activate "$key"
+cp "$work/two/license-key" "$work/first"
+says "Licensed to Second" app two activate "$other"
+mv "$work/two/license-key" "$work/two/license-key.next"; mv "$work/first" "$work/two/license-key"
+says "Licensed to Smoke" app one activate "$key"
+says "needs a license" app one deactivate
+curl -fs -d "{\"product\":\"example\",\"key\":\"$key\",\"mac\":\"$(EXAMPLE_DATA="$work/two" "$work/app" --mac)\"}" "$at/v1/activate" > /dev/null
+server=http://127.0.0.1:9 says "Licensed to Second" app two
+unset server
+[ -f "$work/two/license-key.old" ] || fail "the first key was forgotten before its place was free"
+says "already used" app one activate "$key"
+# It asks once an hour, so that a Mac without the internet isn't slowed down.
+rm "$work/two/check-in-asked"
+says "Licensed to Second" app two
+[ ! -f "$work/two/license-key.old" ] || fail "the first key is still there"
+says "Licensed to Smoke" app one activate "$key"
+says "needs a license" app one deactivate
 says "Licensed to Smoke" app two activate "$key"
 [ -z "$(find "$work/one" "$work/two" -name 'request*')" ] || fail "a request was left behind"
 [ "$(stat -f %Lp "$work/two/license-key")" = 600 ] || fail "others can read the license key"
