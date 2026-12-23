@@ -114,8 +114,19 @@ server=http://127.0.0.1:9 says "Licensed to Second" app two
 unset server
 [ -f "$work/two/license-key.old" ] || fail "the first key was forgotten before its place was free"
 says "already used" app one activate "$key"
+# Another change in the meantime doesn't lose it.
+third=$(curl -fs -H "Authorization: Bearer $(cat "$work/token")" -d '{"product":"example","name":"Third"}' "$at/v1/licenses" | sed 's/.*"key":"\([^"]*\)".*/\1/')
+says "Licensed to Third" app two activate "$third"
+[ ! -f "$work/two/license-key.old" ] || fail "not every place was given back"
+says "Licensed to Smoke" app one activate "$key"
+says "needs a license" app one deactivate
+says "Licensed to Second" app one activate "$other"
+says "needs a license" app one deactivate
+says "Licensed to Smoke" app two activate "$key"
+says "Licensed to Second" app two activate "$other"
+printf '%s' "$(echo "$third" | tr -d -)" > "$work/two/license-key.old"
 # It asks once an hour, so that a Mac without the internet isn't slowed down.
-rm "$work/two/check-in-asked"
+rm -f "$work/two/check-in-asked"
 says "Licensed to Second" app two
 [ ! -f "$work/two/license-key.old" ] || fail "the first key is still there"
 says "Licensed to Smoke" app one activate "$key"
