@@ -1,0 +1,36 @@
+# Make, renew and revoke licenses
+
+```sh
+blood build issuer.main -o build/issuer
+build/issuer "Your App"
+```
+
+This opens a page that only your own computer can reach. Stop it with Control-C when you're done. The address holds a new secret each time, so a bookmark won't work.
+
+- **Create:** enter who it is for, their Mac code and the last day. Leave the day empty for a license that never ends.
+- **Renew:** choose a new last day and send the new license. The old one keeps working until its own last day.
+- **Revoke this Mac:** it can't get new licenses, and your next release won't accept any it has.
+
+## Back up your keys
+
+Everything is in `~/Library/Application Support/Blood License/Your App`:
+
+| File | What it is |
+| --- | --- |
+| `keys.json` | Your secret keys. **Anyone who has it can make licenses and open your locked programs** |
+| `licenses.json` | Every license you made |
+
+**Warning:** if `keys.json` is lost, you can't make licenses for the app that customers already have. Keep a copy somewhere safe and offline, and never in Git.
+
+## Revoking has a limit
+
+A license works offline, so nothing tells a customer's Mac that you revoked it. The version they have keeps working until the license's last day. Prefer a year over "never ends": the last day is what really stops a license.
+
+## When a customer writes
+
+| They say | Do this |
+| --- | --- |
+| "I have a new Mac" | Make a license for the new code. Revoke the old one if they gave the Mac away |
+| "It says it ended", but the last day is still to come | Their clock was once past that day. Renew the license, which starts from your clock |
+| "The key can't be used", or it's for another Mac on the same Mac | The app's folder was deleted, and the key with it. Make a license for the new code |
+| "I moved to a new user account" | Each account has its own code |

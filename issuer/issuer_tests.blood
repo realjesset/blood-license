@@ -1,0 +1,137 @@
+namespace issuer
+
+const HOST: str = "127.0.0.1:4180"
+const DAY_NS: i64 = 86_400_000_000_000
+
+priv fn today() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / DAY_NS }
+
+/// Sends a request to the page as a browser would.
+priv fn post(path: str, body: str, host: str) -> http.Response needs { http.App } {
+    http.call(.Post, path, "Host: $host\r\nContent-Type: application/x-www-form-urlencoded\r\n", body)
+}
+
+priv fn why(o: Office, name: str, mac: str, until: str) -> str needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    try { o.issue(name, mac, until)?; "" } catch {
+        Refused { why } => why
+        license.CryptoFailed { what } => "macOS failed at $what"
+        std.sys.IoError { path, .. } => "failed at $path"
+    }
+}
+
+test "a license made here opens the programs locked here, on that Mac only" {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+        let dir = std.r#test.TempDir.with_prefix("issuer")?
+        defer std.r#test.TempDir.close(move dir)?
+        let office = Office.open_or_make(dir.join("office")?, "Test")?
+        let trust = license.Trust { key: license.public_half(secret(office.keys()?.signing)).to_vec() }
+        let desk = license.Desk.new(dir.join("data")?, move trust)
+        let id = office.issue(" Åsa ", desk.mac_code()?, license.day_text(today()))?
+        let entry = office.ledger()?.entries[0].clone()
+        assert entry.license.id == id && entry.license.name == "Åsa"
+        assert desk.install(entry.text)? is .Valid(_)
+
+        let app = dir.join("app")?
+        std.sys.Fs.make_dir_all(app)?
+        let plain = dir.join("tool")?
+        std.sys.Fs.write_atomic(plain, b"program")?
+        license.lock_program(plain, std.path.join(app, "tool${license.LOCKED}"), license.public_half(secret(office.keys()?.content)))?
+        let .Some(folder) = desk.unlock_programs(app, ["tool"])? else { fail NotFound {} }
+        assert std.sys.Fs.read_text(std.path.join(folder, "tool"))? == "program"
+
+        assert std.sys.Fs.stat(office.path(KEYS_FILE))?.mode.to_u64() % 512 == SECRET.to_u64()
+        // The keys stay the same when the office is opened again.
+        let before = office.trust_file("app")?
+        assert before.contains("namespace app\n")
+        assert Office.open(office.dir, "Test")?.trust_file("app")? == before
+        std.sys.Fs.remove(office.path(KEYS_FILE))?
+        assert (try { Office.open(office.dir, "Test")?; false } catch { Refused { .. } => true, license.CryptoFailed { .. } | std.sys.IoError { .. } => false })
+    } }
+}
+
+test "mistakes on the form are explained, and a revoked Mac gets nothing new" {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+        let dir = std.r#test.TempDir.with_prefix("issuer")?
+        defer std.r#test.TempDir.close(move dir)?
+        let office = Office.open_or_make(dir.join("office")?, "Test")?
+        let mac = license.code_of(license.public_half(license.Crypto.new_key()?))
+        assert why(office, " ", mac, "").contains("who")
+        assert why(office, "A", "MAC-abc", "").contains("complete Mac code")
+        let off_the_curve: Vec<u8> = [4 for _ in 0..license.PUBLIC_LEN]
+        assert why(office, "A", license.code_of(off_the_curve), "").contains("damaged")
+        assert why(office, "A", mac, "2020-01-01").contains("already over")
+        assert why(office, "A", mac, "soon").contains("2027-03-09")
+        assert office.ledger()?.entries.is_empty()
+
+        let first = office.issue("A", mac, "")?
+        let second = office.renew(first, license.day_text(today() + 10))?
+        let ledger = office.ledger()?
+        assert ledger.entries.len() == 2 && ledger.entries[1].license.last_day == .Some(today() + 10)
+        office.set_revoked(second, true)?
+        assert why(office, "B", mac, "").contains("revoked")
+        assert office.trust_file("app")?.contains("REVOKED: [str; 2] = [\"$first\", \"$second\"]")
+        office.set_revoked(second, false)?
+        assert why(office, "B", mac, "") == ""
+        assert office.trust_file("app")?.contains("REVOKED: [str; 0] = []")
+    } }
+}
+
+test "a release can't be built with the wrong keys, or without any" {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+        let dir = std.r#test.TempDir.with_prefix("issuer")?
+        defer std.r#test.TempDir.close(move dir)?
+        assert !opens(dir.join("mistyped")?)
+        assert !std.sys.Fs.exists(dir.join("mistyped")?)?
+
+        let right = Office.open_or_make(dir.join("right")?, "Test")?
+        let wrong = Office.open_or_make(dir.join("wrong")?, "Test")?
+        let file = dir.join("trust.blood")?
+        std.sys.Fs.write_atomic(file, std.bytes.of_str("const LICENSE_KEY: str = \"\"\n"))?
+        right.export(file, "app")?
+        right.export(file, "app")?
+        assert (try { wrong.export(file, "app")?; false } catch { Refused { .. } => true, std.sys.IoError { .. } => false })
+        assert std.sys.Fs.read_text(file)? == right.trust_file("app")?
+
+        // Forgetting who was revoked is just as bad.
+        std.sys.Fs.remove(right.path(LEDGER_FILE))?
+        assert !opens(right.dir)
+        // Half a file from a crash doesn't get in the way of a new app.
+        let fresh = dir.join("fresh")?
+        std.sys.Fs.create_dir_mode(fresh, PRIVATE)?
+        std.sys.Fs.write_atomic(std.path.join(fresh, "$KEYS_FILE.new"), b"{")?
+        let _ = Office.open_or_make(fresh, "Test")?
+        assert opens(fresh)
+        // Keys of the right length that don't work.
+        let zeros: Vec<u8> = [0 for _ in 0..license.KEY_LEN]
+        std.sys.Fs.remove(std.path.join(fresh, KEYS_FILE))?
+        write_secret(std.path.join(fresh, KEYS_FILE), std.json.encode(Keys { signing: license.encoded(zeros), content: license.encoded(zeros) }))?
+        assert !opens(fresh)
+    } }
+}
+
+priv fn opens(dir: str) -> bool needs { license.Crypto, std.sys.Fs } {
+    try { Office.open(dir, "Test")?; true } catch { Refused { .. } | license.CryptoFailed { .. } | std.sys.IoError { .. } => false }
+}
+
+test "the page needs its token and its own address, and shows names as text" {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+        let dir = std.r#test.TempDir.with_prefix("issuer")?
+        defer std.r#test.TempDir.close(move dir)?
+        let office = Office.open_or_make(dir.join("office")?, "Test")?
+        let mac = license.code_of(license.public_half(license.Crypto.new_key()?))
+        let form = "name=%3Cscript%3Ex%3C%2Fscript%3E&mac=$mac&until="
+        provide { Site(office.dir, "Test", "secret", HOST) } {
+            assert http.call(.Get, "/", "Host: $HOST\r\n").status == 403
+            assert http.call(.Get, "/?token=secret", "Host: evil.example\r\n").status == 403
+            assert post("/issue", "token=wrong&$form", HOST).status == 403
+            assert post("/issue", "token=secret&$form", "evil.example").status == 403
+            assert office.ledger()?.entries.is_empty()
+
+            assert post("/issue", "token=secret&$form", HOST).status == 303
+            assert office.ledger()?.entries.len() == 1
+            assert post("/issue", "token=secret&name=A&mac=no&until=", HOST).status == 422
+            let shown = page("Test", office.ledger()?, "secret", today() * 86_400, "").into_str()
+            assert shown.contains("&lt;script&gt;x") && !shown.contains("<script>x")
+            assert http.call(.Get, "/?token=secret", "Host: $HOST\r\n").status == 200
+        }
+    } }
+}

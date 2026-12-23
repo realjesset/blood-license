@@ -1,0 +1,76 @@
+namespace license
+
+/// Longer than any key, handle or signature.
+const ROOM: u64 = 1024
+/// What encrypting adds: a public key and a tag.
+const SEAL_ADDS: u64 = PUBLIC_LEN + 16
+
+/// The functions in `security.c`.
+shareable extern service Security {
+    fn new_key(mut out: [u8]) -> i64 = "blood_license_new_key"
+    fn new_enclave_key(mut out: [u8]) -> i64 = "blood_license_new_enclave_key"
+    fn enclave_public(handle: [u8], mut out: [u8]) -> i64 = "blood_license_enclave_public"
+    fn sign(enclave: u32, key: [u8], message: [u8], mut out: [u8]) -> i64 = "blood_license_sign"
+    fn verify(public: [u8], message: [u8], signature: [u8]) -> i32 = "blood_license_verify"
+    fn seal(public: [u8], plain: [u8], mut out: [u8]) -> i64 = "blood_license_seal"
+    fn open(enclave: u32, key: [u8], sealed: [u8], mut out: [u8]) -> i64 = "blood_license_open"
+}
+
+pub layer Crypto.Mac: Crypto needs { Security } {
+    fn new_key() -> Vec<u8> fails { CryptoFailed } {
+        let out = std.bytes.Bytes.zeroed(ROOM)
+        let n = Security.new_key(mut out.slice_mut(0, ROOM))
+        filled(move out, n, "making a key")?
+    }
+
+    fn sign(key: [u8], message: [u8]) -> Vec<u8> fails { CryptoFailed } {
+        let out = std.bytes.Bytes.zeroed(ROOM)
+        let n = Security.sign(0, key, message, mut out.slice_mut(0, ROOM))
+        filled(move out, n, "signing")?
+    }
+
+    fn verify(public: [u8], message: [u8], signature: [u8]) -> bool { Security.verify(public, message, signature) == 1 }
+
+    fn seal(public: [u8], plain: [u8]) -> Vec<u8> fails { CryptoFailed } {
+        let room = plain.len + SEAL_ADDS
+        let out = std.bytes.Bytes.zeroed(room)
+        let n = Security.seal(public, plain, mut out.slice_mut(0, room))
+        filled(move out, n, "encrypting")?
+    }
+
+    fn open(key: [u8], sealed: [u8]) -> Vec<u8> fails { CryptoFailed } {
+        let out = std.bytes.Bytes.zeroed(sealed.len)
+        let n = Security.open(0, key, sealed, mut out.slice_mut(0, sealed.len))
+        filled(move out, n, "decrypting")?
+    }
+
+    fn new_mac_key() -> Vec<u8> fails { CryptoFailed } {
+        let out = std.bytes.Bytes.zeroed(ROOM)
+        let n = Security.new_enclave_key(mut out.slice_mut(0, ROOM))
+        filled(move out, n, "making a key in the Secure Enclave")?
+    }
+
+    fn mac_public(handle: [u8]) -> Vec<u8> fails { CryptoFailed } {
+        let out = std.bytes.Bytes.zeroed(ROOM)
+        let n = Security.enclave_public(handle, mut out.slice_mut(0, ROOM))
+        filled(move out, n, "reading this Mac's key")?
+    }
+
+    fn mac_sign(handle: [u8], message: [u8]) -> Vec<u8> fails { CryptoFailed } {
+        let out = std.bytes.Bytes.zeroed(ROOM)
+        let n = Security.sign(1, handle, message, mut out.slice_mut(0, ROOM))
+        filled(move out, n, "signing with this Mac's key")?
+    }
+
+    fn mac_open(handle: [u8], sealed: [u8]) -> Vec<u8> fails { CryptoFailed } {
+        let out = std.bytes.Bytes.zeroed(sealed.len)
+        let n = Security.open(1, handle, sealed, mut out.slice_mut(0, sealed.len))
+        filled(move out, n, "decrypting with this Mac's key")?
+    }
+}
+
+priv fn filled(move out: std.bytes.Bytes, n: i64, doing: str) -> Vec<u8> fails { CryptoFailed } {
+    if n < 0 { fail CryptoFailed { what: doing.clone() } }
+    out.resize(n.to_u64(), 0)
+    out.into_vec()
+}

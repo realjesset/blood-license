@@ -1,0 +1,6 @@
+/// Whose licenses this version accepts. Written by `issuer export`, so don't edit it by hand.
+/// Nothing in here is secret.
+namespace example
+
+const LICENSE_KEY: str = ""
+const REVOKED: [str; 0] = []

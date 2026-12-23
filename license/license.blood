@@ -1,0 +1,130 @@
+/// A license is a line of text: `LIC1.` then what it allows, then the seller's signature. It names
+/// one Mac, and carries the key to the locked programs encrypted for that Mac alone. Checking one
+/// never needs the internet.
+namespace license
+
+const PREFIX: str = "LIC1"
+const MAC_PREFIX: str = "MAC-"
+const DAY: i64 = 86_400
+/// A last day ends everywhere on Earth before the license does.
+const TIME_ZONES: i64 = DAY / 2
+
+@derive(std.Json, Eq)
+pub struct License {
+    pub id: str
+    pub name: str
+    /// Seconds since 1970, by the seller's clock.
+    pub issued: i64
+    /// The last day it works, in days since 1970. `.None` is forever.
+    pub last_day: Option<i64> = .None
+    /// The code of the Mac it is for.
+    pub mac: str
+    /// The key to the locked programs, encrypted for that Mac.
+    pub unlock: str
+}
+
+@derive(Eq)
+pub enum State {
+    Missing
+    /// Not something the seller wrote, or damaged on the way.
+    Unreadable
+    OtherMac
+    Expired { last_day: i64 }
+    Revoked
+    /// This Mac's key can't be used right now, or was damaged. If that doesn't pass, only
+    /// `Desk.new_mac_code` and a new license help.
+    KeyUnusable
+    Valid { license: License }
+}
+
+/// What a copy of the app trusts, and what it no longer does.
+pub struct Trust {
+    /// The seller's public key.
+    pub key: Vec<u8>
+    pub revoked: Vec<str> = []
+}
+
+/// From the constants that `issuer export` wrote. A key that can't be read trusts nobody.
+pub fn Trust.new(key: str, revoked: [str]) -> Trust {
+    Trust { key: decoded(key) ?? [], revoked: [id.clone() for id in revoked] }
+}
+
+
+pub fn encoded(bytes: [u8]) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
+
+pub fn decoded(text: str) -> Option<Vec<u8>> {
+    try { .Some(std.enc.base64_decode_vec_with(std.bytes.of_str(text), .UrlNoPad, .Strict)?) } catch { std.Malformed { .. } => .None }
+}
+
+/// The code that a user sends to the seller. It is the public half of their Mac's key.
+pub fn code_of(public: [u8]) -> str { "$MAC_PREFIX${encoded(public)}" }
+
+/// The public key in a code, however it was copied.
+pub fn read_mac_code(code: str) -> Option<Vec<u8>> {
+    let tidy = without_spaces(code)
+    if !tidy.starts_with(MAC_PREFIX) { return .None }
+    let .Some(public) = decoded(tidy[MAC_PREFIX.len()..tidy.len()]) else { return .None }
+    if public.len() == PUBLIC_LEN { .Some(move public) } else { .None }
+}
+
+pub fn License.to_text(l: License, signing_key: [u8]) -> str needs { Crypto } fails { CryptoFailed } {
+    let body = "$PREFIX.${encoded(std.bytes.of_str(std.json.encode(l)))}"
+    let signature = Crypto.sign(signing_key, std.bytes.of_str(body))?
+    "$body.${encoded(signature)}"
+}
+
+/// `.None` unless the holder of `key` signed exactly this.
+pub fn read(text: str, key: [u8]) -> Option<License> needs { Crypto } {
+    let parts = without_spaces(text).split(".")
+    if parts.len() != 3 || parts[0] != PREFIX { return .None }
+    let .Some(signature) = decoded(parts[2]) else { return .None }
+    if !Crypto.verify(key, std.bytes.of_str("$PREFIX.${parts[1]}"), signature) { return .None }
+    let .Some(body) = decoded(parts[1]) else { return .None }
+    try { .Some(std.json.decode<License>(std.text.from_utf8(body)?)?) } catch {
+        std.Malformed { .. } => .None
+        std.json.Bad { .. } => .None
+    }
+}
+
+/// `now` is in seconds since 1970, and no earlier than this Mac is known to have reached.
+pub fn judge(move l: License, mac: str, now: i64, revoked: Vec<str>) -> State {
+    if l.mac != mac { return .OtherMac }
+    if revoked.contains(l.id) { return .Revoked }
+    if l.last_day is .Some(day) && is_over(day, now) { return .Expired(day) }
+    .Valid(move l)
+}
+
+/// Whether a license with this last day has ended.
+pub fn is_over(last_day: i64, now: i64) -> bool { now >= (last_day + 1) * DAY + TIME_ZONES }
+
+/// Such as 2027-03-09.
+pub fn day_text(day: i64) -> str {
+    let d = std.time.civil_from_days(day)
+    "${d.year}-${two(d.month.to_u64())}-${two(d.day.to_u64())}"
+}
+
+pub fn read_day(text: str) -> Option<i64> {
+    let parts = text.trim().split("-")
+    if parts.len() != 3 { return .None }
+    try {
+        let year = std.num.parse_i64(parts[0])?
+        let month = std.num.parse_u64(parts[1])?
+        let day = std.num.parse_u64(parts[2])?
+        if year < 1970 || year > 9999 || month > 12 || day > 31 { return .None }
+        let .Some(m) = std.time.Month.check(month.to_u8()) else { return .None }
+        let .Some(d) = std.time.Day.check(day.to_u8()) else { return .None }
+        .Some(std.time.days_from_civil(std.time.date(year.to_i32(), m, d)?))
+    } catch {
+        std.Malformed { .. } => .None
+        std.Overflow { .. } => .None
+    }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// E-mail programs break long lines, and people copy the spaces around them.
+priv fn without_spaces(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for b in std.bytes.of_str(text) { if !std.text.is_ascii_space(b) { out.push_byte(b) } }
+    out.to_str() ?? ""
+}

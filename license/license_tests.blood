@@ -1,0 +1,231 @@
+namespace license
+
+priv fn sample(last_day: Option<i64>) -> License {
+    License { id: "one", name: "Åsa & Co", issued: 100, last_day, mac: "MAC-a", unlock: "" }
+}
+
+/// What the seller would do for the Mac that `desk` is on, `later` seconds from now.
+priv fn issue(desk: Desk, signing: [u8], content: [u8], id: str, last_day: Option<i64>, later: i64) -> str needs { Crypto, std.sys.Clock, std.sys.Fs } fails { CryptoFailed, std.sys.IoError, NotFound } {
+    let code = desk.mac_code()?
+    let .Some(public) = read_mac_code(code) else { fail NotFound {} }
+    let l = License { id: id.clone(), name: "Test", issued: now_s() + later, last_day, mac: move code, unlock: encoded(Crypto.seal(public, content)?) }
+    l.to_text(signing)?
+}
+
+/// Makes the Mac's file say something else, signed as if the app had noted it.
+priv fn note(desk: Desk, seen: i64) needs { Crypto, std.sys.Fs } fails { CryptoFailed, std.sys.IoError, NotFound } {
+    let .Some(file) = desk.mac_file()? else { fail NotFound {} }
+    let .Some(handle) = decoded(file.key) else { fail NotFound {} }
+    desk.save(handle, file.issued, seen)?
+}
+
+test "a license lasts to the end of its last day everywhere" {
+    let end = 111 * DAY + TIME_ZONES
+    assert judge(sample(.Some(110)), "MAC-a", end - 1, []) is .Valid(_)
+    assert judge(sample(.Some(110)), "MAC-a", end, []) == .Expired(110)
+    assert judge(sample(.None), "MAC-a", 90_000 * DAY, []) is .Valid(_)
+}
+
+test "another Mac and a revoked license are refused" {
+    assert judge(sample(.None), "MAC-b", 105 * DAY, []) is .OtherMac
+    assert judge(sample(.None), "MAC-a", 105 * DAY, ["two", "one"]) is .Revoked
+}
+
+test "a license reads back however it was pasted, and not once it is changed" {
+    provide { Security } { provide { Crypto.Mac } {
+        let key = Crypto.new_key()?
+        let other = Crypto.new_key()?
+        assert key.len() == KEY_LEN
+        let text = sample(.Some(110)).to_text(key)?
+        let half = text.len() / 2
+        assert read("  ${text[0..half]}\r\n ${text[half..text.len()]}\n", public_half(key)) == .Some(sample(.Some(110)))
+        assert read(text, public_half(other)) is .None
+
+        // The same signature under a later last day.
+        let parts = text.split(".")
+        let forged = encoded(std.bytes.of_str(std.json.encode(sample(.Some(99_999)))))
+        assert read("LIC1.$forged.${parts[2]}", public_half(key)) is .None
+        for bad in ["", "LIC1", "LIC1..", "LIC1.a.b", "hello"] { assert read(bad, public_half(key)) is .None }
+        // A copy that was built without a key trusts nobody.
+        assert read(text, []) is .None
+    } }
+}
+
+test "days are read and written" {
+    assert day_text(0) == "1970-01-01"
+    assert read_day("2027-03-09").map({ move d => day_text(d) }) == .Some("2027-03-09")
+    for bad in ["", "2027-02-30", "2027-13-01", "tomorrow", "2027-01"] { assert read_day(bad) is .None }
+}
+
+test "a Mac takes its own license, keeps it, and refuses one made for another Mac" {
+    provide { std.sys.Host, Security } { provide { Crypto.Mac } {
+        let dir = std.r#test.TempDir.with_prefix("license")?
+        defer std.r#test.TempDir.close(move dir)?
+        let signing = Crypto.new_key()?
+        let content = Crypto.new_key()?
+        let trust = public_half(signing).to_vec()
+        let here = Desk.new(dir.join("here")?, Trust { key: trust.clone() })
+        let there = Desk.new(dir.join("there")?, Trust { key: trust.clone() })
+        assert here.check() is .Missing
+        assert here.mac_code()? == here.mac_code()?
+
+        let text = issue(here, signing, content, "a", .None, 0)?
+        let foreign = issue(there, signing, content, "b", .None, 0)?
+        assert here.install(foreign)? is .OtherMac
+        assert here.check() is .Missing
+        assert here.install(text)? is .Valid(_)
+        assert here.check() is .Valid(_)
+        assert here.install("nonsense")? is .Unreadable
+        assert here.check() is .Valid(_)
+
+        // The license and even the Mac's file, copied to another place on this Mac, still work. The
+        // Secure Enclave is what keeps them from working on another. Revoking stops them anywhere.
+        let updated = Desk.new(dir.join("here")?, Trust { key: trust.clone(), revoked: ["a"] })
+        assert updated.check() is .Revoked
+    } }
+}
+
+test "turning back the clock doesn't bring a license back, however the file is edited" {
+    provide { std.sys.Host, Security } { provide { Crypto.Mac } {
+        let dir = std.r#test.TempDir.with_prefix("license")?
+        defer std.r#test.TempDir.close(move dir)?
+        let signing = Crypto.new_key()?
+        let content = Crypto.new_key()?
+        let desk = Desk.new(dir.path(), Trust { key: public_half(signing).to_vec() })
+        let today = now_s() / DAY
+        let first = issue(desk, signing, content, "a", .Some(today + 10), 0)?
+        let second = issue(desk, signing, content, "b", .Some(today + 20), 5)?
+        assert desk.install(first)? is .Valid(_)
+        assert desk.install(second)? is .Valid(_)
+        assert desk.install(first)? is .Valid(_)
+
+        // The Mac has been past both last days, and its clock now says today again. Neither helps,
+        // in any order.
+        note(desk, (today + 40) * DAY)?
+        for text in [first.clone(), second.clone(), first.clone()] { assert desk.install(text)? is .Expired(_) }
+        assert desk.check() is .Expired(_)
+
+        let path = desk.path(MAC_FILE)
+        let original = std.sys.Fs.read_text(path)?
+        for change in ["seen", "issued", "proof"] {
+            let file = std.json.decode<MacFile>(original)?
+            if change == "seen" { file.seen = 0 } else if change == "issued" { file.issued = 0 } else { file.proof = "" }
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(file)))?
+            assert desk.check() is .KeyUnusable
+            assert desk.install(second)? is .KeyUnusable
+        }
+
+        // A new license from the seller is the way out for a clock that was wrong.
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(original))?
+        let third = issue(desk, signing, content, "c", .Some(today + 30), 10)?
+        assert desk.install(third)? is .Valid(_)
+        assert desk.check() is .Valid(_)
+        assert desk.install(first)? is .Valid(_)
+    } }
+}
+
+test "a license without an end survives any clock" {
+    provide { std.sys.Host, Security } { provide { Crypto.Mac } {
+        let dir = std.r#test.TempDir.with_prefix("license")?
+        defer std.r#test.TempDir.close(move dir)?
+        let signing = Crypto.new_key()?
+        let desk = Desk.new(dir.path(), Trust { key: public_half(signing).to_vec() })
+        assert desk.install(issue(desk, signing, Crypto.new_key()?, "a", .None, 0)?)? is .Valid(_)
+        note(desk, now_s() + 9000 * DAY)?
+        assert desk.check() is .Valid(_)
+    } }
+}
+
+test "a key that can't be used is kept until the user asks for a new one" {
+    provide { std.sys.Host, Security } { provide { Crypto.Mac } {
+        let dir = std.r#test.TempDir.with_prefix("license")?
+        defer std.r#test.TempDir.close(move dir)?
+        let signing = Crypto.new_key()?
+        let desk = Desk.new(dir.path(), Trust { key: public_half(signing).to_vec() })
+        let text = issue(desk, signing, Crypto.new_key()?, "a", .None, 0)?
+        assert desk.install(text)? is .Valid(_)
+        let code = desk.mac_code()?
+
+        let path = desk.path(MAC_FILE)
+        for bad in ["", "{", "{\"key\":\"AAAA\"}"] {
+            let original = std.sys.Fs.read_text(path)?
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(bad))?
+            let refused: Option<str> = try desk.mac_code()
+            assert refused is .None
+            assert desk.check() is .KeyUnusable
+            assert std.sys.Fs.read_text(path)? == bad
+            std.sys.Fs.write_atomic(path, std.bytes.of_str(original))?
+        }
+        assert desk.check() is .Valid(_)
+
+        assert desk.new_mac_code()? != code
+        assert desk.check() is .OtherMac
+        assert std.sys.Fs.exists(desk.path(OLD_MAC_FILE))?
+        assert desk.install(issue(desk, signing, Crypto.new_key()?, "b", .None, 0)?)? is .Valid(_)
+    } }
+}
+
+priv fn stays_locked(d: Desk, app: str) -> bool needs { Crypto, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    try { d.unlock_programs(app, ["tool"])?; false } catch {
+        UnlockFailed { .. } => true
+        std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+    }
+}
+
+test "locked programs open with a license and only then" {
+    provide { std.sys.Host, Security } { provide { Crypto.Mac } {
+        let dir = std.r#test.TempDir.with_prefix("license")?
+        defer std.r#test.TempDir.close(move dir)?
+        let signing = Crypto.new_key()?
+        let content = Crypto.new_key()?
+        let desk = Desk.new(dir.join("data")?, Trust { key: public_half(signing).to_vec() })
+        let app = dir.join("app")?
+        std.sys.Fs.make_dir_all(app)?
+        assert desk.unlock_programs(app, ["tool"])? is .None
+
+        // Bigger than any of our programs.
+        let program: Vec<u8> = [(i % 251).to_u8() for i in 0..3_000_000u64]
+        let plain = dir.join("tool")?
+        std.sys.Fs.write_atomic(plain, program)?
+        let locked = std.path.join(app, "tool$LOCKED")
+        lock_program(plain, locked, public_half(content))?
+        assert std.bytes.find(std.sys.Fs.read(locked)?, 0, 3_000_000, program[0..32]) == 3_000_000
+        assert stays_locked(desk, app)?
+
+        let wrong = Crypto.new_key()?
+        let _ = desk.install(issue(desk, signing, wrong, "wrong", .None, 0)?)?
+        assert stays_locked(desk, app)?
+
+        let _ = desk.install(issue(desk, signing, content, "right", .None, 5)?)?
+        let .Some(old) = desk.unlock_programs(app, ["tool"])? else { fail NotFound {} }
+        let .Some(folder) = desk.unlock_programs(app, ["tool"])? else { fail NotFound {} }
+        let opened = std.path.join(folder, "tool")
+        assert std.sys.Fs.read(opened)? == program
+        assert std.sys.Fs.stat(opened)?.mode.to_u64() % 512 == 448
+        // Through a symlink, as with a home folder on another disk.
+        let link = dir.join("link")?
+        std.sys.Fs.symlink(dir.join("data")?, link)?
+        let linked = Desk.new(link, Trust { key: public_half(signing).to_vec() })
+        linked.tidy_programs(folder)
+        assert std.sys.Fs.exists(opened)? && !std.sys.Fs.exists(old)?
+        // One that was never locked must not delete the folder it is in.
+        linked.remove_programs(app)
+        assert std.sys.Fs.exists(app)?
+        linked.remove_programs(folder)
+        assert !std.sys.Fs.exists(folder)?
+
+        // Nothing is left when a program is missing.
+        assert (try { desk.unlock_programs(app, ["tool", "none"])?; false } catch { UnlockFailed { .. } => false, std.sys.IoError { .. } => true })
+        let programs = desk.path(PROGRAMS)
+        assert std.sys.Fs.list(programs)?.is_empty()
+
+        // Leading elsewhere, it must not empty that folder.
+        std.sys.Fs.remove_tree(programs)?
+        std.sys.Fs.make_dir_all(dir.join("precious/123")?)?
+        std.sys.Fs.symlink(dir.join("precious")?, programs)?
+        desk.tidy_programs(app)
+        desk.remove_programs(dir.join("precious/123")?)
+        assert std.sys.Fs.exists(dir.join("precious/123")?)?
+        assert stays_locked(desk, app)?
+    } }
+}

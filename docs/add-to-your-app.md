@@ -1,0 +1,93 @@
+# Add it to your app
+
+[`example/main.blood`](../example/main.blood) is a complete app that does steps 1 to 3.
+
+## 1. Depend on it
+
+In your app's folder:
+
+<!-- x-release-please-start-version -->
+```sh
+blood pkg add github:realjesset/blood-license@v0.1.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi
+blood pkg lock
+```
+<!-- x-release-please-end -->
+
+`--allow-ffi` is needed because the package calls Apple's Security framework.
+
+## 2. Say whose licenses you accept
+
+```sh
+issuer "Your App" export path/to/trust.blood your_namespace
+```
+
+This writes your public key and the list of revoked licenses. Commit the file. Run the command again for each release, so that licenses you revoked stop working in it.
+
+## 3. Check the license
+
+```blood
+provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    let desk = license.Desk.new(data_dir, license.Trust.new(LICENSE_KEY, REVOKED))
+    let code = desk.mac_code()?
+    let state = desk.check()
+} }
+```
+
+`data_dir` is your app's own folder in `~/Library/Application Support`. The Mac's key is kept there, so keep the folder when your app is updated. Each user account on a Mac has its own, and needs its own license.
+
+| Call | What it does |
+| --- | --- |
+| `desk.mac_code()` | The code to show the user. Makes this Mac's key the first time |
+| `desk.install(text)` | Keeps a license if it is valid. If not, the old one stays |
+| `desk.check()` | Whether the app may run now |
+
+`check` and `install` return a `license.State`:
+
+| State | Tell the user |
+| --- | --- |
+| `.Valid(license)` | Nothing. `license.name` and `license.last_day` are there to show |
+| `.Missing` | Send us this code to get a license |
+| `.Unreadable` | Copy the whole license |
+| `.OtherMac` | This license is for another Mac. Here is this Mac's code |
+| `.Expired(day)` | It ended after `license.day_text(day)` |
+| `.Revoked` | It is no longer accepted |
+| `.KeyUnusable` | Restart the Mac. If that doesn't help, make a new code with `desk.new_mac_code()` and ask for a new license |
+
+`.KeyUnusable` can pass by itself, so don't stop someone who was licensed a moment ago because of it. **Only call `new_mac_code` when the user asks for it:** it ends the license they have.
+
+Check when the app starts, before the work you charge for, and every few minutes in between. A check takes a few milliseconds and never uses the network. **Let work that is already running finish.** Nobody should lose something because a license ended halfway.
+
+## 4. Lock your programs (optional)
+
+A check inside a program can be patched out. A program that is encrypted can't even be started without a license. This works for programs that your app starts, not for the one the user opens.
+
+When you build, after signing the program:
+
+```sh
+issuer "Your App" lock build/worker "Your.app/Contents/Resources/worker.locked"
+```
+
+Put locked programs in `Resources`. `codesign` refuses files in `MacOS` that aren't programs.
+
+In your app, just before starting it:
+
+```blood
+let folder = desk.unlock_programs(resources, ["worker"])? ?? own_folder
+```
+
+It returns `.None` when there is no locked program, as in a build for development. If the program can't be started, call `desk.remove_programs(folder)`.
+
+A license that has ended still unlocks, so that a program can look after the user's files, such as repairing one after a crash. Whether it may do its real work is up to `check`. In the program itself:
+
+```blood
+desk.tidy_programs(own_folder)          // removes what a crash left behind
+defer desk.remove_programs(own_folder)  // removes itself at the end
+```
+
+Only one copy of the program may run at a time, so take a lock file first. The program should call `desk.check()` too: a copy of it taken to another Mac then refuses to run.
+
+## Checklist for a release
+
+- [ ] `issuer … export` was run for this release
+- [ ] Programs were signed before they were locked
+- [ ] The app was started once on a Mac without a license, and once with one

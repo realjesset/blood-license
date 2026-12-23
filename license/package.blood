@@ -1,0 +1,12 @@
+/// Licenses that work offline and only on the Mac they were made for, and programs that only a
+/// license opens. The cryptography is Apple's, because Blood's own isn't audited yet.
+Package {
+    name: "license"
+    version: "0.1.0" // x-release-please-version
+    caps: [.Clock, .Fs]
+    test_caps: [.Env, .Net, .Process, .Random, .Stdio]
+    ffi: Ffi {
+        symbols: ["blood_license_*"]
+        macos: Link { c_sources: ["security.c"], frameworks: ["Security", "CoreFoundation"] }
+    }
+}

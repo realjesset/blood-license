@@ -1,0 +1,27 @@
+namespace license
+
+/// Everything secret goes through here. All keys are P-256.
+///
+/// A key made by `new_key` is 97 bytes, of which the first 65 are its public half. A Mac's own key
+/// lives in its Secure Enclave. What `new_mac_key` returns is only a handle, which is useless on
+/// any other Mac.
+pub service Crypto {
+    fn new_key() -> Vec<u8> fails { CryptoFailed };
+    fn sign(key: [u8], message: [u8]) -> Vec<u8> fails { CryptoFailed };
+    fn verify(public: [u8], message: [u8], signature: [u8]) -> bool;
+    /// Encrypts so that only the private half can read it.
+    fn seal(public: [u8], plain: [u8]) -> Vec<u8> fails { CryptoFailed };
+    fn open(key: [u8], sealed: [u8]) -> Vec<u8> fails { CryptoFailed };
+
+    fn new_mac_key() -> Vec<u8> fails { CryptoFailed };
+    fn mac_public(handle: [u8]) -> Vec<u8> fails { CryptoFailed };
+    fn mac_sign(handle: [u8], message: [u8]) -> Vec<u8> fails { CryptoFailed };
+    fn mac_open(handle: [u8], sealed: [u8]) -> Vec<u8> fails { CryptoFailed };
+}
+
+pub struct CryptoFailed { pub what: str }
+
+pub const PUBLIC_LEN: u64 = 65
+pub const KEY_LEN: u64 = 97
+
+pub fn public_half(key: [u8]) -> [u8] { key[0..PUBLIC_LEN] }

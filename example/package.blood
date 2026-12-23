@@ -1,0 +1,7 @@
+/// The smallest app that needs a license. Start reading at `main.blood`.
+Package {
+    name: "example"
+    entry: "example.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
+    deps: [Dep { name: "license", caps: [.Clock, .Fs], allow_ffi: true }]
+}

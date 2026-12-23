@@ -1,0 +1,51 @@
+# Blood License
+
+Licenses for Mac apps written in [Blood](https://github.com/anomalyco/blood). They work without the internet, end on the day you choose, and only fit the Mac they were made for. Parts of your app can ship encrypted, so that nothing but a license opens them.
+
+```sh
+blood pkg add github:realjesset/blood-license@v0.1.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi # x-release-please-version
+```
+
+There is no server to run. Your customer sends you a code, you send back a license.
+
+```mermaid
+sequenceDiagram
+  participant C as Customer's app
+  participant S as Your issuer page
+  C->>S: Mac code (by e-mail, phone, anything)
+  S->>C: License, signed and made for that Mac
+  C->>C: Checks it and opens the locked programs
+```
+
+| Folder | What's in it |
+| --- | --- |
+| [`license/`](license) | The package your app uses |
+| [`issuer/`](issuer) | Your own tool: a web page for making licenses, and the command that locks programs |
+| [`example/`](example) | The smallest app that needs a license |
+
+## Try it
+
+You need an Apple Silicon Mac, Apple's command line tools and Blood 0.0.20.
+
+```sh
+blood pkg lock
+blood build issuer.main -o build/issuer
+export BLOOD_LICENSE_DIR=/tmp/license-demo EXAMPLE_DATA=/tmp/license-demo/app
+build/issuer Example export example/trust.blood example
+blood build example.main -o build/example
+build/example                  # prints this Mac's code
+build/issuer Example           # opens the page: paste the code, copy the license
+build/example "LIC1.…"         # Licensed to …
+git checkout example/trust.blood
+```
+
+## Read on
+
+- [Add it to your app](docs/add-to-your-app.md)
+- [Make, renew and revoke licenses](docs/make-licenses.md)
+- [What it protects against, and what it can't](docs/security.md)
+- [Work on this package](docs/develop.md)
+
+> Blood is pre-alpha, and no human security firm has audited this package. Read [what it can't stop](docs/security.md#what-it-cant-stop) before you rely on it.
+
+[MIT license](LICENSE.md)

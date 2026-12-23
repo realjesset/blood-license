@@ -1,0 +1,211 @@
+namespace issuer
+
+const KEYS_FILE: str = "keys.json"
+const LEDGER_FILE: str = "licenses.json"
+/// Only the user may open the folder, and the keys in it.
+const PRIVATE: u32 = 448 // 0o700
+const SECRET: u32 = 384 // 0o600
+
+/// The secrets. Whoever has these can make licenses, and without them nobody can.
+@derive(std.Json)
+pub struct Keys {
+    signing: str
+    /// Opens the locked programs. Each license carries it, encrypted for one Mac.
+    content: str
+}
+
+@derive(std.Json, Eq)
+pub struct Entry {
+    pub license: license.License
+    pub text: str
+    pub revoked: bool = false
+}
+
+@derive(std.Json)
+pub struct Ledger { pub entries: Vec<Entry> = [] }
+
+pub struct Refused { pub why: str }
+
+/// Where the keys and the list of licenses are kept, and everything that can be done with them.
+pub struct Office {
+    pub dir: str
+    /// The name of the app, for the page.
+    pub product: str
+}
+
+/// Opens the office of an app that already has one, and makes sure that everything in it works.
+/// Never makes keys: a release built with new ones would refuse every license there is.
+pub fn Office.open(dir: str, product: str) -> Office needs { license.Crypto, std.sys.Fs } fails { Refused, license.CryptoFailed, std.sys.IoError } {
+    let o = Office { dir: dir.clone(), product: product.clone() }
+    if !std.sys.Fs.exists(o.path(KEYS_FILE))? {
+        fail Refused { why: "There are no keys for $product in $dir. If it is a new app, run the issuer with only its name first. If not, put them back from your backup." }
+    }
+    for path in [dir.clone(), o.path(KEYS_FILE)] {
+        if std.sys.Fs.stat(path)?.mode % 64 != 0 { fail Refused { why: "Others on this computer may read $path. Run: chmod go= '$path'" } }
+    }
+    let keys = o.keys()?
+    let signing = secret(keys.signing)
+    let content = secret(keys.content)
+    let signature = license.Crypto.sign(signing, b"test")?
+    if !license.Crypto.verify(license.public_half(signing), b"test", signature) || license.Crypto.open(content, license.Crypto.seal(license.public_half(content), b"test")?)? != b"test" {
+        fail Refused { why: "${o.path(KEYS_FILE)} is damaged. Put it back from your backup." }
+    }
+    let _ = o.ledger()?
+    o
+}
+
+/// The same, but makes the keys of an app that has never had any.
+pub fn Office.open_or_make(dir: str, product: str) -> Office needs { license.Crypto, std.sys.Fs } fails { Refused, license.CryptoFailed, std.sys.IoError } {
+    let o = Office { dir: dir.clone(), product: product.clone() }
+    let path = o.path(KEYS_FILE)
+    if !std.sys.Fs.exists(path)? {
+        if !std.sys.Fs.exists(dir)? {
+            std.sys.Fs.make_dir_all(std.path.parent(dir) ?? "/")?
+            std.sys.Fs.create_dir_mode(dir, PRIVATE)?
+        }
+        if std.sys.Fs.exists(o.path(LEDGER_FILE))? && !o.ledger()?.entries.is_empty() {
+            fail Refused { why: "$path is missing, but there are licenses made with it. Put it back from your backup." }
+        }
+        o.save(Ledger {})?
+        // Under another name until it is complete, so that a crash can't leave half a file.
+        let keys = Keys { signing: license.encoded(license.Crypto.new_key()?), content: license.encoded(license.Crypto.new_key()?) }
+        let unfinished = "$path.new"
+        if std.sys.Fs.exists(unfinished)? { std.sys.Fs.remove(unfinished)? }
+        write_secret(unfinished, std.json.encode(keys))?
+        std.sys.Fs.rename(unfinished, path)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+    }
+    Office.open(dir, product)?
+}
+
+priv fn write_secret(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, SECRET)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+pub fn Office.keys(o: Office) -> Keys needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let path = o.path(KEYS_FILE)
+    let keys = try { std.json.decode<Keys>(std.sys.Fs.read_text(path)?)? } catch {
+        std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+        std.Malformed { .. } | std.json.Bad { .. } => fail Refused { why: "$path is damaged. Put it back from your backup." }
+    }
+    if !is_key(keys.signing) || !is_key(keys.content) { fail Refused { why: "$path is damaged. Put it back from your backup." } }
+    keys
+}
+
+pub fn Office.ledger(o: Office) -> Ledger needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let path = o.path(LEDGER_FILE)
+    // Carrying on without it would forget who was revoked.
+    if !std.sys.Fs.exists(path)? { fail Refused { why: "$path is missing. Put it back from your backup." } }
+    try { std.json.decode<Ledger>(std.sys.Fs.read_text(path)?)? } catch {
+        std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+        std.Malformed { .. } | std.json.Bad { .. } => fail Refused { why: "$path is damaged. Put it back from your backup." }
+    }
+}
+
+/// Makes a license for the Mac with this code. `last_day` is a date, or empty for one that never
+/// ends. Returns its number.
+pub fn Office.issue(o: Office, name: str, mac_code: str, last_day: str) -> str needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Refused, license.CryptoFailed, std.sys.IoError } {
+    let holder = name.trim()
+    if holder.is_empty() { fail Refused { why: "Fill in who the license is for." } }
+    let .Some(public) = license.read_mac_code(mac_code) else {
+        fail Refused { why: "That isn't a complete Mac code. It starts with MAC- and is on the customer's license screen." }
+    }
+    let mac = license.code_of(public)
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let until: Option<i64> = .None
+    if !last_day.trim().is_empty() {
+        let .Some(day) = license.read_day(last_day) else { fail Refused { why: "Write the last day like 2027-03-09." } }
+        if license.is_over(day, now) { fail Refused { why: "The last day is already over." } }
+        until = .Some(day)
+    }
+    let ledger = o.ledger()?
+    for e in ledger.entries {
+        if e.revoked && e.license.mac == mac {
+            fail Refused { why: "This Mac's license was revoked. Allow it again first if that was a mistake." }
+        }
+    }
+    let keys = o.keys()?
+    let id = new_id()?
+    while ledger.entries.any({ e => e.license.id == id }) { id = new_id()? }
+    let sealed = license.Crypto.seal(public, secret(keys.content)) catch {
+        license.CryptoFailed { .. } => fail Refused { why: "That Mac code is damaged. Ask the customer to copy it again." }
+    }
+    let l = license.License { id: id.clone(), name: move holder, issued: now, last_day: until, mac: move mac, unlock: license.encoded(sealed) }
+    let text = l.to_text(secret(keys.signing))?
+    ledger.entries.push(Entry { license: move l, text: move text })
+    o.save(ledger)?
+    id
+}
+
+/// Makes a new license for the same Mac and person.
+pub fn Office.renew(o: Office, id: str, last_day: str) -> str needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Refused, license.CryptoFailed, std.sys.IoError } {
+    for e in o.ledger()?.entries {
+        if e.license.id == id { return o.issue(e.license.name, e.license.mac, last_day)? }
+    }
+    fail Refused { why: "There is no license $id." }
+}
+
+/// Covers every license of that Mac. An older one would otherwise still work.
+pub fn Office.set_revoked(o: Office, id: str, revoked: bool) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let ledger = o.ledger()?
+    let mac = ""
+    for e in ledger.entries { if e.license.id == id { mac = e.license.mac.clone() } }
+    if mac.is_empty() { fail Refused { why: "There is no license $id." } }
+    for e in mut ledger.entries { if e.license.mac == mac { e.revoked = revoked } }
+    o.save(ledger)?
+}
+
+/// Writes `trust_file`, unless the one that is there trusts another key. That happens when the wrong
+/// keys are in use, and the release would refuse every license there is.
+pub fn Office.export(o: Office, path: str, namespace_name: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let text = o.trust_file(namespace_name)?
+    if std.sys.Fs.exists(path)? {
+        let old = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+            std.Malformed { .. } => fail Refused { why: "$path isn't a file that the issuer wrote." }
+        }
+        let was = key_line(old)
+        if was != key_line(text) && !was.contains("\"\"") && !was.is_empty() {
+            fail Refused { why: "$path trusts another key than the one in ${o.dir}, so customers' licenses would stop working. If you mean to change keys, delete the file first." }
+        }
+    }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+}
+
+priv fn key_line(text: str) -> str {
+    for line in text.lines() { if line.contains("LICENSE_KEY:") { return line.clone() } }
+    ""
+}
+
+/// The source file that tells the app whom to trust, for the package `namespace`.
+pub fn Office.trust_file(o: Office, namespace_name: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let keys = o.keys()?
+    let revoked = ["\"${e.license.id}\"" for e in o.ledger()?.entries if e.revoked]
+    let out = "/// Whose licenses this version accepts. Written by `issuer export`, so don't edit it by hand.\n"
+    out.push("/// Nothing in here is secret.\n")
+    out.push("namespace $namespace_name\n\n")
+    out.push("const LICENSE_KEY: str = \"${license.encoded(license.public_half(secret(keys.signing)))}\"\n")
+    out.push("const REVOKED: [str; ${revoked.len()}] = [${std.text.join(revoked, ", ")}]\n")
+    out
+}
+
+fn Office.save(o: Office, ledger: Ledger) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_durable(o.path(LEDGER_FILE), std.bytes.of_str(std.json.encode(ledger)), .Stable)?
+}
+
+fn Office.path(o: Office, name: str) -> str { std.path.join(o.dir, name) }
+
+priv fn is_key(text: str) -> bool { if license.decoded(text) is .Some(k) { k.len() == license.KEY_LEN } else { false } }
+
+/// Only for keys that `Office.keys` has checked.
+priv fn secret(text: str) -> Vec<u8> { license.decoded(text) ?? [] }
+
+/// Short enough to read out on the phone.
+priv fn new_id() -> str needs { std.sys.Random } fails { Refused } { std.enc.base32_str(random(5)?, .StandardNoPad) }
+
+fn random(n: u64) -> Vec<u8> needs { std.sys.Random } fails { Refused } {
+    std.sys.Random.bytes(n) catch { std.os.Errno { .. } => fail Refused { why: "macOS has no random numbers to give." } }
+}

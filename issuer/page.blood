@@ -1,0 +1,80 @@
+/// The page in the browser. Everything that isn't fixed goes through `text`, which also escapes
+/// quotes, so a customer's name can't become part of the page.
+namespace issuer
+
+const STYLE: str = "body{font:15px/1.5 system-ui;margin:2rem auto;max-width:62rem;padding:0 1rem;background:#121418;color:#e8ebf0}h1{font-size:1.4rem}h2{font-size:1.1rem;margin:0}section{background:#1b1e24;border:1px solid #2c3039;border-radius:10px;padding:1rem;margin:1rem 0}label{display:block;color:#a3aab8;font-size:.85rem}input,textarea{box-sizing:border-box;width:100%;font:inherit;background:#121418;color:inherit;border:1px solid #4a5060;border-radius:6px;padding:.45rem}textarea{font:12px/1.4 ui-monospace,monospace;height:6rem}button{font:inherit;background:#2c3039;color:inherit;border:1px solid #4a5060;border-radius:6px;padding:.4rem .9rem;cursor:pointer}.main{background:#2f6fde;border-color:#2f6fde}.danger{color:#ff8f8f}.row{display:flex;gap:.8rem;flex-wrap:wrap;align-items:end;margin-top:.8rem}.row label{flex:1;min-width:11rem}form{margin:0}.bad{border-color:#f05555}.muted{color:#a3aab8}.tag{font-size:.8rem;border:1px solid;border-radius:99px;padding:.05rem .6rem;margin-left:.5rem}.ok{color:#4ac882}.warn{color:#f0b446}.off{color:#ff8f8f}"
+
+const COPY: str = "document.addEventListener('click',async e=>{const b=e.target.closest('[data-copy]');if(!b)return;await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).value);b.textContent='Copied'})"
+
+pub fn page(product: str, ledger: Ledger, token: str, now: i64, problem: str) -> http.SafeHtml {
+    let today = now / 86_400
+    let b = http.HtmlBuf.new()
+    b.raw("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><style>$STYLE</style><title>")
+    b.text("$product licenses")
+    b.raw("</title><h1>")
+    b.text("$product licenses")
+    b.raw("</h1>")
+    if !problem.is_empty() {
+        b.raw("<section class=\"bad\" role=\"alert\">")
+        b.text(problem)
+        b.raw("</section>")
+    }
+    b.raw("<section><h2>New license</h2><form method=\"post\" action=\"/issue\">")
+    hidden(mut b, "token", token)
+    b.raw("<div class=\"row\"><label>Who it is for<input name=\"name\" required></label><label>Last day (empty: never ends)<input name=\"until\" type=\"date\" value=\"")
+    b.text(license.day_text(today + 365))
+    b.raw("\"></label></div><div class=\"row\"><label>Mac code, from the customer's license screen<input name=\"mac\" required autocomplete=\"off\" spellcheck=\"false\"></label><button class=\"main\">Create license</button></div></form></section>")
+    b.raw("<p class=\"muted\">Licenses work without the internet, so revoking stops a Mac from getting new ones and from opening the next version you build. The version a customer already has keeps working until its last day.</p>")
+    // Newest first.
+    let n = ledger.entries.len()
+    for i in 0..n { entry(mut b, ledger.entries[n - 1 - i], token, now) }
+    b.raw("<script>$COPY</script></html>")
+    b.finish()
+}
+
+priv fn entry(mut b: http.HtmlBuf, e: Entry, token: str, now: i64) {
+    let l = e.license
+    let today = now / 86_400
+    b.raw("<section><h2>")
+    b.text(l.name)
+    if e.revoked {
+        b.raw("<span class=\"tag off\">Revoked</span>")
+    } else if l.last_day is .Some(day) && license.is_over(day, now) {
+        b.raw("<span class=\"tag warn\">Ended</span>")
+    } else {
+        b.raw("<span class=\"tag ok\">Active</span>")
+    }
+    b.raw("</h2><p class=\"muted\">")
+    b.text("${l.id}, made ${license.day_text(l.issued / 86_400)}, ")
+    b.text(if l.last_day is .Some(day) { "last day ${license.day_text(day)}" } else { "never ends" })
+    b.raw("</p>")
+    if !e.revoked {
+        b.raw("<label>License to send<textarea readonly id=\"")
+        b.text(l.id)
+        b.raw("\">")
+        b.text(e.text)
+        b.raw("</textarea></label>")
+    }
+    b.raw("<div class=\"row\">")
+    if !e.revoked {
+        b.raw("<button type=\"button\" data-copy=\"")
+        b.text(l.id)
+        b.raw("\">Copy license</button><form method=\"post\" action=\"/renew\" class=\"row\">")
+        hidden(mut b, "token", token)
+        hidden(mut b, "id", l.id)
+        b.raw("<label>New last day<input type=\"date\" name=\"until\" value=\"")
+        b.text(license.day_text(std.num.max(today, l.last_day ?? today) + 365))
+        b.raw("\"></label><button>Renew</button></form>")
+    }
+    b.raw(if e.revoked { "<form method=\"post\" action=\"/allow\">" } else { "<form method=\"post\" action=\"/revoke\">" })
+    hidden(mut b, "token", token)
+    hidden(mut b, "id", l.id)
+    b.raw(if e.revoked { "<button>Allow this Mac again</button>" } else { "<button class=\"danger\">Revoke this Mac</button>" })
+    b.raw("</form></div></section>")
+}
+
+priv fn hidden(mut b: http.HtmlBuf, name: str, value: str) {
+    b.raw("<input type=\"hidden\" name=\"$name\" value=\"")
+    b.text(value)
+    b.raw("\">")
+}

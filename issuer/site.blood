@@ -1,0 +1,78 @@
+namespace issuer
+
+const HOME: u32 = 0
+const ISSUE: u32 = 1
+const RENEW: u32 = 2
+const REVOKE: u32 = 3
+const ALLOW: u32 = 4
+
+/// Only this computer can reach the page, but so can every website open in its browser. A request
+/// therefore has to know `token`, and to have been sent to `host`, which stops a website that
+/// pretends to be this computer. The token is in the address, so it stays in the browser's history,
+/// but it is new each time and worthless once the issuer stops.
+pub layer Site(dir: str, product: str, token: str, host: str): http.App needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", HOME)?
+        b.add(.Post, "/issue", ISSUE)?
+        b.add(.Post, "/renew", RENEW)?
+        b.add(.Post, "/revoke", REVOKE)?
+        b.add(.Post, "/allow", ALLOW)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(r) { return guarded(move r) }
+        let sent = if req.route_id() == HOME { req.query() } else { req.body_bytes() }
+        let form = http.Form.parse(std.text.from_utf8_lossy(sent))
+        if (req.header("host") ?? "") != host || !is_same(value(form, "token"), token) {
+            return guarded(http.Response.text(403, "Open the address that the issuer printed when it started.\n"))
+        }
+        let office = Office { dir: dir.clone(), product: product.clone() }
+        let problem = act(office, req.route_id(), form)
+        if req.route_id() != HOME && problem.is_empty() {
+            // Reloading the page then doesn't make a second license.
+            return guarded(http.Response.empty(303).with_header("location", "/?token=$token"))
+        }
+        let ledger = try { office.ledger()? } catch {
+            Refused { why } => {
+                problem = why
+                Ledger {}
+            }
+            std.sys.IoError { kind, path } => {
+                problem = "${kind.message()}: $path"
+                Ledger {}
+            }
+        }
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        guarded(http.Response.html(if problem.is_empty() { 200 } else { 422 }, page(product, ledger, token, now, problem)))
+    }
+}
+
+/// Returns what went wrong, in words for the page.
+priv fn act(office: Office, route: u32, form: Vec<(str, str)>) -> str needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    try {
+        if route == ISSUE {
+            let _ = office.issue(value(form, "name"), value(form, "mac"), value(form, "until"))?
+        } else if route == RENEW {
+            let _ = office.renew(value(form, "id"), value(form, "until"))?
+        } else if route == REVOKE || route == ALLOW {
+            office.set_revoked(value(form, "id"), route == REVOKE)?
+        }
+        ""
+    } catch {
+        Refused { why } => why
+        license.CryptoFailed { what } => "macOS failed at $what."
+        std.sys.IoError { kind, path } => "${kind.message()}: $path"
+    }
+}
+
+priv fn value(form: Vec<(str, str)>, key: str) -> str { http.Form.get_cloned(form, key) ?? "" }
+
+/// Takes as long for a near miss as for a wild guess.
+priv fn is_same(a: str, b: str) -> bool { std.crypto.ct_eq(std.bytes.of_str(a), std.bytes.of_str(b)) }
+
+priv fn guarded(move r: http.Response) -> http.Response {
+    r.with_header("cache-control", "no-store")
+        .with_header("referrer-policy", "no-referrer")
+        .with_header("x-frame-options", "DENY")
+        .with_header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+}
