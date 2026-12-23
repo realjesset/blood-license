@@ -72,7 +72,11 @@ priv fn ask(desk: license.Desk, server: Server, key: str, label: str, check_in: 
     write_private(desk, NEW_KEY_FILE, "${desk.mark_of(yes.license)}\n${key.trim()}")?
     let state = desk.install(yes.license)?
     if state is .Valid(_) {
+        let before = saved_key(desk, KEY_FILE)
         std.sys.Fs.rename(desk.file(NEW_KEY_FILE), desk.file(KEY_FILE))?
+        // Another license took over, so the one from before is free for another Mac. If the server
+        // doesn't hear it, the seller can still remove this Mac there.
+        if before is .Some(old) && letters(old.key) != letters(key) { let _ = free_place(desk, server, old.key)? }
     } else {
         // This app doesn't accept it, so it shouldn't take a place either.
         give_up(desk, server, key)?
@@ -104,7 +108,7 @@ priv fn finish(desk: license.Desk, server: Server, label: str) -> Option<Outcome
 /// Forgets a key that didn't lead to a license, once the server knows that this Mac doesn't use it.
 /// Until then it is kept, and the next check-in tries again.
 priv fn give_up(desk: license.Desk, server: Server, key: str) needs { license.Crypto, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { license.CryptoFailed, std.sys.IoError } {
-    let in_use = if saved_key(desk, KEY_FILE) is .Some(k) { letters(k.key) == letters(key) } else { false }
+    let in_use = if saved_key(desk, KEY_FILE) is .Some(k) { k.mark == desk.mark() && letters(k.key) == letters(key) } else { false }
     if in_use || !(free_place(desk, server, key)? is .Unreachable) { forget(desk, NEW_KEY_FILE)? }
 }
 

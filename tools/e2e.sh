@@ -97,6 +97,12 @@ split=$(printf '%s\n%s' "$(echo "$key" | cut -c1-12)" "$(echo "$key" | cut -c13-
 says "Licensed to Smoke" app two activate "$split"
 says "needs a license" app two deactivate
 says "Licensed to Smoke" app two activate "$key"
+# Another key on the same Mac frees the place of the first one.
+other=$(curl -fs -H "Authorization: Bearer $(cat "$work/token")" -d '{"product":"example","name":"Second"}' "$at/v1/licenses" | sed 's/.*"key":"\([^"]*\)".*/\1/')
+says "Licensed to Second" app two activate "$other"
+says "Licensed to Smoke" app one activate "$key"
+says "needs a license" app one deactivate
+says "Licensed to Smoke" app two activate "$key"
 [ -z "$(find "$work/one" "$work/two" -name 'request*')" ] || fail "a request was left behind"
 [ "$(stat -f %Lp "$work/two/license-key")" = 600 ] || fail "others can read the license key"
 echo "e2e: ok"
