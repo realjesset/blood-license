@@ -13,22 +13,23 @@ blood pkg lock
 ```
 <!-- x-release-please-end -->
 
-`--allow-ffi` is needed because the package calls Apple's Security framework.
+`--allow-ffi` is needed because the package calls Apple's Security framework. If your `package.blood` lists `caps`, it needs `.Clock` and `.Fs`, and what `std.sys.Host` provides: `.Env`, `.Net`, `.Process` and `.Stdio`.
 
 ## 2. Say whose licenses you accept
 
 ```sh
-issuer "Your App" export path/to/trust.blood your_namespace
+blood-license "Your App" init      # once, makes your keys
+blood-license "Your App" export path/to/trust.blood your_namespace
 ```
 
-This writes your public key and the list of revoked licenses. Commit the file. Run the command again for each release, so that licenses you revoked stop working in it.
+This writes your public key and the list of revoked Macs. Commit the file. Run the command again for each release, so that Macs you revoked are refused by it.
 
 ## 3. Check the license
 
 ```blood
-provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
     let desk = license.Desk.new(data_dir, license.Trust.new(LICENSE_KEY, REVOKED))
-    let code = desk.mac_code()?
+    let code: Option<str> = try desk.mac_code()  // makes this Mac's key the first time
     let state = desk.check()
 } }
 ```
@@ -37,11 +38,12 @@ provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
 
 | Call | What it does |
 | --- | --- |
-| `desk.mac_code()` | The code to show the user. Makes this Mac's key the first time |
+| `desk.mac_code()` | The code to show the user. Makes this Mac's key the first time, so call it before `check`. Fails when that key can't be used |
+| `desk.new_mac_code()` | A new key and code, when the user asks for one. Ends the license they have |
 | `desk.install(text)` | Keeps a license if it is valid. If not, the old one stays |
 | `desk.check()` | Whether the app may run now |
 
-`check` and `install` return a `license.State`:
+`check` and `install` return a `license.State`. `state.message()` is a sentence for the user in English, or write your own:
 
 | State | Tell the user |
 | --- | --- |
@@ -53,7 +55,9 @@ provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
 | `.Revoked` | It is no longer accepted |
 | `.KeyUnusable` | Restart the Mac. If that doesn't help, make a new code with `desk.new_mac_code()` and ask for a new license |
 
-`.KeyUnusable` can pass by itself, so don't stop someone who was licensed a moment ago because of it. **Only call `new_mac_code` when the user asks for it:** it ends the license they have.
+`.KeyUnusable` can pass by itself, so give someone who was licensed a moment ago an hour before you stop new work because of it. **Only call `new_mac_code` when the user asks for it:** it ends the license they have.
+
+A license ends at noon UTC on the day after its last day, when that day is over everywhere.
 
 Check when the app starts, before the work you charge for, and every few minutes in between. A check takes a few milliseconds and never uses the network. **Let work that is already running finish.** Nobody should lose something because a license ended halfway.
 
@@ -64,8 +68,10 @@ A check inside a program can be patched out. A program that is encrypted can't e
 When you build, after signing the program:
 
 ```sh
-issuer "Your App" lock build/worker "Your.app/Contents/Resources/worker.locked"
+blood-license lock path/to/trust.blood build/worker "Your.app/Contents/Resources/worker.locked"
 ```
+
+This needs only `trust.blood` and none of your secrets, so a build server can do it.
 
 Put locked programs in `Resources`. `codesign` refuses files in `MacOS` that aren't programs.
 
@@ -77,17 +83,17 @@ let folder = desk.unlock_programs(resources, ["worker"])? ?? own_folder
 
 It returns `.None` when there is no locked program, as in a build for development. If the program can't be started, call `desk.remove_programs(folder)`.
 
-A license that has ended still unlocks, so that a program can look after the user's files, such as repairing one after a crash. Whether it may do its real work is up to `check`. In the program itself:
+A license that has ended still unlocks, so that a program can look after the user's files, such as repairing one after a crash. A revoked one doesn't. Whether the program may do its real work is up to `check`. In the program itself:
 
 ```blood
 desk.tidy_programs(own_folder)          // removes what a crash left behind
 defer desk.remove_programs(own_folder)  // removes itself at the end
 ```
 
-Only one copy of the program may run at a time, so take a lock file first. The program should call `desk.check()` too: a copy of it taken to another Mac then refuses to run.
+All programs you unlock together share a folder that goes when the first of them calls `remove_programs`, so only let the one that outlives the others do it. Only one copy may run at a time, so take a lock file first. The program should call `desk.check()` too: a copy of it taken to another Mac then refuses to run.
 
 ## Checklist for a release
 
-- [ ] `issuer … export` was run for this release
+- [ ] `blood-license … export` was run for this release
 - [ ] Programs were signed before they were locked
 - [ ] The app was started once on a Mac without a license, and once with one

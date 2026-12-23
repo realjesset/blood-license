@@ -24,7 +24,7 @@ pub fn page(product: str, ledger: Ledger, token: str, now: i64, problem: str) ->
     b.raw("<div class=\"row\"><label>Who it is for<input name=\"name\" required></label><label>Last day (empty: never ends)<input name=\"until\" type=\"date\" value=\"")
     b.text(license.day_text(today + 365))
     b.raw("\"></label></div><div class=\"row\"><label>Mac code, from the customer's license screen<input name=\"mac\" required autocomplete=\"off\" spellcheck=\"false\"></label><button class=\"main\">Create license</button></div></form></section>")
-    b.raw("<p class=\"muted\">Licenses work without the internet, so revoking stops a Mac from getting new ones and from opening the next version you build. The version a customer already has keeps working until its last day.</p>")
+    b.raw("<p class=\"muted\">Licenses work without the internet, so revoking counts for new licenses with that Mac code and for the next version you build. The version a customer already has keeps working until its last day.</p>")
     // Newest first.
     let n = ledger.entries.len()
     for i in 0..n { entry(mut b, ledger.entries[n - 1 - i], token, now) }
@@ -69,7 +69,7 @@ priv fn entry(mut b: http.HtmlBuf, e: Entry, token: str, now: i64) {
     b.raw(if e.revoked { "<form method=\"post\" action=\"/allow\">" } else { "<form method=\"post\" action=\"/revoke\">" })
     hidden(mut b, "token", token)
     hidden(mut b, "id", l.id)
-    b.raw(if e.revoked { "<button>Allow this Mac again</button>" } else { "<button class=\"danger\">Revoke this Mac</button>" })
+    b.raw(if e.revoked { "<button>Allow again</button>" } else { "<button class=\"danger\">Revoke</button>" })
     b.raw("</form></div></section>")
 }
 

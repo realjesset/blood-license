@@ -15,6 +15,9 @@ pub struct License {
     pub name: str
     /// Seconds since 1970, by the seller's clock.
     pub issued: i64
+    /// Higher than that of every license made for the same Mac before. Tells a renewal from an old
+    /// license, also when the seller's clock was wrong once.
+    pub serial: i64
     /// The last day it works, in days since 1970. `.None` is forever.
     pub last_day: Option<i64> = .None
     /// The code of the Mac it is for.
@@ -37,14 +40,28 @@ pub enum State {
     Valid { license: License }
 }
 
+/// What to tell the user, and what to do about it. Show the Mac code with everything but `.Valid`.
+pub fn State.message(s: State) -> str {
+    match s {
+        .Missing => "This app needs a license for this Mac. Send the code to whoever you got the app from, and enter the license you get back."
+        .Unreadable => "That isn't a complete license. Copy all of it, from $PREFIX to the end."
+        .OtherMac => "That license is for another Mac. Send this Mac's code to get one that fits."
+        .Expired(day) => "The license ended after ${day_text(day)}. Ask for a new one."
+        .Revoked => "The license is no longer accepted. Contact whoever you got the app from."
+        .KeyUnusable => "This Mac's license key can't be used. Restart the Mac and try again. If that doesn't help, make a new code and ask for a new license."
+        .Valid(l) => if l.last_day is .Some(day) { "Licensed to ${l.name} until ${day_text(day)}." } else { "Licensed to ${l.name}." }
+    }
+}
+
 /// What a copy of the app trusts, and what it no longer does.
 pub struct Trust {
     /// The seller's public key.
     pub key: Vec<u8>
+    /// Codes of Macs and numbers of licenses that are no longer accepted.
     pub revoked: Vec<str> = []
 }
 
-/// From the constants that `issuer export` wrote. A key that can't be read trusts nobody.
+/// From the constants that `blood-license APP export` wrote. A key that can't be read trusts nobody.
 pub fn Trust.new(key: str, revoked: [str]) -> Trust {
     Trust { key: decoded(key) ?? [], revoked: [id.clone() for id in revoked] }
 }
@@ -89,10 +106,12 @@ pub fn read(text: str, key: [u8]) -> Option<License> needs { Crypto } {
 /// `now` is in seconds since 1970, and no earlier than this Mac is known to have reached.
 pub fn judge(move l: License, mac: str, now: i64, revoked: Vec<str>) -> State {
     if l.mac != mac { return .OtherMac }
-    if revoked.contains(l.id) { return .Revoked }
+    if is_revoked(l, revoked) { return .Revoked }
     if l.last_day is .Some(day) && is_over(day, now) { return .Expired(day) }
     .Valid(move l)
 }
+
+fn is_revoked(l: License, revoked: Vec<str>) -> bool { revoked.contains(l.id) || revoked.contains(l.mac) }
 
 /// Whether a license with this last day has ended.
 pub fn is_over(last_day: i64, now: i64) -> bool { now >= (last_day + 1) * DAY + TIME_ZONES }

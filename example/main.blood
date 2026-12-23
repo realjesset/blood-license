@@ -1,7 +1,7 @@
 namespace example
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, license.Security } { provide { license.Crypto.Mac } {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
         try { run(std.os.args())? } catch {
             license.CryptoFailed { what } => failed("macOS failed at $what.")
             std.sys.IoError { kind, path } => failed("${kind.message()}: $path")
@@ -9,26 +9,29 @@ pub fn main() -> u8 {
     } }
 }
 
-/// `example` says whether it is licensed, and `example LICENSE` takes a new license.
+/// `example` says whether it is licensed, `example LICENSE` takes a new license, and
+/// `example --new-code` gives this Mac a new code when its key can't be used any more.
 fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { license.CryptoFailed, std.sys.IoError } {
     let data = std.path.join(std.sys.home_dir() ?? ".", "Library/Application Support/Blood License Example")
     let desk = license.Desk.new(std.sys.Env.var_non_empty("EXAMPLE_DATA") ?? data, license.Trust.new(LICENSE_KEY, REVOKED))
-    // This makes the Mac's key the first time, so ask for it before anything else.
-    let code = desk.mac_code()?
-    let state = if args.is_empty() { desk.check() } else { desk.install(args[0])? }
-    match state {
-        .Valid(l) => {
-            std.sys.Stdio.eprintln("Licensed to ${l.name}. The app would start here.")
-            return 0
-        }
-        .Missing => std.sys.Stdio.eprintln("This Mac needs a license.")
-        .Unreadable => std.sys.Stdio.eprintln("That isn't a complete license.")
-        .OtherMac => std.sys.Stdio.eprintln("That license is for another Mac.")
-        .Expired(day) => std.sys.Stdio.eprintln("That license ended after ${license.day_text(day)}.")
-        .Revoked => std.sys.Stdio.eprintln("That license is no longer accepted.")
-        .KeyUnusable => std.sys.Stdio.eprintln("This Mac's key can't be used. Restart the Mac and try again.")
+    if args == ["--new-code"] {
+        std.sys.Stdio.eprintln("This Mac's new code: ${desk.new_mac_code()?}")
+        return 0
     }
-    std.sys.Stdio.eprintln("Send this code to get one: $code")
+    // This makes the Mac's key the first time, so it goes before the check. It fails when the key
+    // can't be used, and the check says so.
+    let code: Option<str> = try desk.mac_code()
+    let state = if args.is_empty() { desk.check() } else { desk.install(args[0])? }
+    std.sys.Stdio.eprintln(state.message())
+    if state is .Valid(_) {
+        // The app starts here.
+        return 0
+    }
+    if state is .KeyUnusable {
+        std.sys.Stdio.eprintln("For a new code: example --new-code")
+    } else if code is .Some(c) {
+        std.sys.Stdio.eprintln("This Mac's code: $c")
+    }
     1
 }
 

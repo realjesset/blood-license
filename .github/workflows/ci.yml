@@ -19,3 +19,5 @@ jobs:
       - run: blood pkg fetch
       - run: tools/check.sh
       - run: blood build issuer.main -o build/issuer
+      - run: blood build example.main -o build/example
+      - run: sh -n tools/install.sh
