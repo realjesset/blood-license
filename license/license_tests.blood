@@ -210,11 +210,15 @@ test "a renewal works after the seller's clock was years ahead" {
         let content = Crypto.new_key()?
         let desk = Desk.new(dir.path(), Trust { key: public_half(signing).to_vec() })
         let today = now_s() / DAY
-        assert desk.install(issue(desk, signing, content, "a", .None, 1500 * DAY)?)? is .Valid(_)
+        // Sold for thirty days, by that clock.
+        let first = issue(desk, signing, content, "a", .Some(today + 1530), 1500 * DAY)?
+        assert desk.install(first)? is .Valid(_) && desk.check() is .Valid(_)
         let code = desk.mac_code()?
         let public = read_mac_code(code) ?? []
         let renewal = License { id: "b", name: "Test", issued: now_s(), serial: now_s() + 1500 * DAY + 1, last_day: .Some(today + 30), mac: move code, unlock: encoded(Crypto.seal(public, content)?) }
         assert desk.install(renewal.to_text(signing)?)? is .Valid(_)
+        assert desk.install(first)? is .Expired(_)
+        assert desk.check() is .Valid(_)
         assert check_at(desk, (today + 40) * DAY) is .Expired(_)
     } }
 }

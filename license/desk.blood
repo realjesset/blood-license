@@ -142,6 +142,8 @@ fn Desk.judge_text(d: Desk, text: str) -> (State, Option<Note>) needs { Crypto, 
     // isn't time that passed.
     let passed = if newer || clock >= seen - CLOCKS_DIFFER { 0 } else { std.num.max(clock - old.clock, 0) }
     let now = std.num.max(clock, seen + passed)
+    // Made on a clock that was far ahead, and since replaced. Its last day is as wrong as that clock.
+    if !newer && l.issued > now + CLOCKS_DIFFER && l.last_day is .Some(day) { return (.Expired(day), .None) }
     let state = judge(move l, code_of(k.public), now, d.trust.revoked)
     let worth_noting = match state {
         .Valid(valid) => {
