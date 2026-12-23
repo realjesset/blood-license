@@ -8,6 +8,8 @@ const ENDS_SOON: i64 = 30
 /// long as a Mac goes on without a check-in, whichever is longer.
 const MOVE_DAYS: i64 = 30
 const MOVES: i64 = 4
+/// How often one of them may come back in that time. Only so that nobody can fill the disk.
+const RETURNS: i64 = 20
 pub const PAGE: u64 = 50
 
 /// Something the user or the app did that can't be done, in words for them. `code` is for programs.
@@ -37,7 +39,7 @@ pub fn migrations() -> Vec<sql.Migration> {
                 activated INTEGER NOT NULL, last_seen INTEGER NOT NULL, offline INTEGER NOT NULL,
                 PRIMARY KEY(license, mac));
             CREATE INDEX devices_by_mac ON devices(mac);
-            CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, license TEXT NOT NULL, text TEXT NOT NULL, activation INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, license TEXT NOT NULL, text TEXT NOT NULL, mac TEXT NOT NULL DEFAULT '');
             CREATE INDEX events_by_license ON events(license, id);
         " }
     ]
@@ -310,12 +312,14 @@ fn take_place(r: Record, mac: str, label: str, by: By, now: i64) needs { sql.Db 
         // Two days more, because a license goes on until its last day is over everywhere.
         let window = if r.check_in_days is .Some(days) { std.num.max(MOVE_DAYS, days + 2) } else { now / DAY }
         let since = now - window * DAY
-        let moves = sql"SELECT count(*) FROM events WHERE license = ${r.id} AND activation = 1 AND at > $since".scalar<i64>()?
-        if moves >= r.max_devices + MOVES { fail denied(403, "too_many_moves", "This license was moved to other Macs too often. ${if window > MOVE_DAYS + 2 { "Contact" } else { "Try again in some weeks, or contact" }} whoever you got it from.") }
+        // A Mac that comes back isn't another one.
+        let others = sql"SELECT count(DISTINCT mac) FROM events WHERE license = ${r.id} AND mac <> '' AND mac <> $mac AND at > $since".scalar<i64>()?
+        let all = sql"SELECT count(*) FROM events WHERE license = ${r.id} AND mac <> '' AND at > $since".scalar<i64>()?
+        if others >= r.max_devices + MOVES || all >= (r.max_devices + MOVES) * RETURNS { fail denied(403, "too_many_moves", "This license was moved to other Macs too often. ${if window > MOVE_DAYS + 2 { "Contact" } else { "Try again in some weeks, or contact" }} whoever you got it from.") }
     }
     let _ = sql"INSERT INTO devices(license, mac, label, activated, last_seen, offline) VALUES(${r.id}, $mac, $label, $now, $now, $offline)".exec()?
     let text = if offline { "License made for $label, which works offline" } else { "Activated on $label" }
-    let _ = sql"INSERT INTO events(at, license, text, activation) VALUES($now, ${r.id}, $text, ${!offline})".exec()?
+    let _ = sql"INSERT INTO events(at, license, text, mac) VALUES($now, ${r.id}, $text, ${if offline { "" } else { mac.clone() }})".exec()?
 }
 
 pub fn features_of(r: Record) -> Vec<str> { [f.trim() for f in r.features.split(",") if !f.trim().is_empty()] }

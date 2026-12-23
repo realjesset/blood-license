@@ -76,6 +76,15 @@ cp "$work/two/mac.json" "$work/mac.before"; echo "{" > "$work/two/mac.json"
 says "key can" app two
 cp "$work/mac.before" "$work/two/mac.json"
 says "Licensed to Smoke" app two
+# The same while the license was already in place: only the key is put right, without the server.
+mv "$work/two/license-key" "$work/two/license-key.next"
+server=http://127.0.0.1:9 says "Licensed to Smoke" app two
+[ -f "$work/two/license-key" ] || fail "the key of the installed license was lost"
+# A key of another license is left from before one was entered by hand. It isn't used any more.
+cp "$work/two/license-key" "$work/key.before"; printf 'AAAAA-BBBBB\nanother' > "$work/two/license-key"
+says "wasn't activated" app two deactivate
+says "Licensed to Smoke" app two
+cp "$work/key.before" "$work/two/license-key"
 [ -z "$(find "$work/one" "$work/two" -name 'request*')" ] || fail "a request was left behind"
 [ "$(stat -f %Lp "$work/two/license-key")" = 600 ] || fail "others can read the license key"
 echo "e2e: ok"

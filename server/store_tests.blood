@@ -74,6 +74,14 @@ test "one place isn't enough for any number of Macs" {
             }
         }
         assert code(ask(r, mac()?)) == "too_many_moves"
+        // Coming back to the same Mac isn't moving, but nobody can do it without end.
+        let same = record(add_license(Draft { product: "my-app", name: "C" })?)?
+        let a = ask(same, mac()?)
+        for _ in 0..(1 + MOVES) * RETURNS {
+            assert code(a) == ""
+            deactivate(a)?
+        }
+        assert code(a) == "too_many_moves"
         // A Mac that goes on for a year counts for a year.
         change_license(forever.id, Draft { name: "B", check_in_days: "365" })?
         assert provide { At(NOW + 300 * DAY) } { code(ask(forever, mac()?)) } == "too_many_moves"

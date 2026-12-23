@@ -38,7 +38,7 @@ Many of these tools take at most four questions at a time, so ask in two rounds.
 | Ask if | Question | Options |
 | --- | --- | --- |
 | Online or both | **Where will the license server run?** | It is there already (ask for its address) · Docker on my own server · A platform such as Fly.io or Railway · Decide later, and try it on this Mac for now |
-| Online or both | **How long may the app go without the internet?** This is also how long a suspended license still works. One made by hand for a Mac that never goes online can't be suspended at all, only given a last day | 30 days (recommended) · 7 days · 90 days · Forever. Suspending then never reaches it, and each license can only be moved to another Mac four times in all, plus once per Mac it allows |
+| Online or both | **How long may the app go without the internet?** This is also how long a suspended license still works. One made by hand for a Mac that never goes online can't be suspended at all, only given a last day | 30 days (recommended) · 7 days · 90 days · Forever. Suspending then never reaches it, and each license can only be used on four more Macs in all than it allows at once |
 | Online or both | **On how many Macs may one license be used?** | 1 · 2 · 5 · It differs, so I choose for each license |
 | Online or both | **How are licenses made when someone buys?** | By hand on the web page · By my shop, through the API |
 | Online or both | **Are there editions, such as Pro?** | No · Yes. Ask for their names and what each unlocks |
