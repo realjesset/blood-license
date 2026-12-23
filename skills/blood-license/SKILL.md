@@ -125,7 +125,7 @@ provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
 } }
 ```
 
-**A command-line app** checks before it does anything else. Add `--license TEXT` for entering one and `--new-license-code`, which prints `desk.new_mac_code()?`, in the way the app handles its other options:
+**A command-line app** checks before it does anything else. Add `--license TEXT` for entering one, which says `state.message()` also when it worked. Add `--new-license-code`, which prints `desk.new_mac_code()?` and says that the license from before no longer works. Do both in the way the app handles its other options:
 
 ```blood
 /// Whether the app may run. `entered` is a license that the user just gave.
@@ -226,7 +226,7 @@ Encryption is what works: what a license has to open isn't in the app for someon
 1. **Data.** Move what the app can't work without, such as tables, templates, prompts or presets, out of the source into a file. Read it with `desk.unlock_data(path)?` where it is used, and never write or log it.
 2. **Programs** that the app starts itself: `desk.unlock_programs(folder, ["name"])?`. Read [how to clean up after them](https://github.com/realjesset/blood-license/blob/main/docs/add-to-your-app.md#4-lock-your-programs-optional) first.
    An edition such as Pro isn't encrypted on its own: any license of the app opens what is locked.
-3. **Where it goes:** `Contents/Resources` in an app bundle. For a command-line app, beside the program. Find it from the real path of the program, `std.sys.Fs.resolve` on `std.os.argv0_bytes()`, and never from the folder the user is in.
+3. **Where it goes:** `Contents/Resources` in an app bundle. For a command-line app, beside the program. Find it from the real path of the program: `std.os.argv0_bytes()`, through `std.sys.which` if there is no `/` in it, and then `std.sys.Fs.resolve`. Never look in the folder the user is in.
 4. In the app's release script, or a new `release.sh` if there is none, in this order. **Signing has to come after `strip`,** or macOS ends the program without a word:
 
    ```sh
@@ -238,7 +238,7 @@ Encryption is what works: what a license has to open isn't in the app for someon
    ```
 
 5. **The unlocked file must not be in the release,** nor its content in the program. Check both: `strings - PROGRAM | grep "something from the file"` finds nothing.
-6. For development, read the plain file only when there is no locked one, and only from the source folder.
+6. For development, read the plain file only when there is no locked one, and only if the app's `package.blood` lies beside it. A release has neither.
 
 If nothing in the app suits, say so and stay with the check. Don't lock what customers need to open their own files.
 
