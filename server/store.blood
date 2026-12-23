@@ -27,8 +27,9 @@ pub fn migrations() -> Vec<sql.Migration> {
             CREATE INDEX licenses_by_product ON licenses(product);
             CREATE TABLE devices(
                 license TEXT NOT NULL REFERENCES licenses(id), mac TEXT NOT NULL, label TEXT NOT NULL,
-                activated INTEGER NOT NULL, last_seen INTEGER NOT NULL, offline INTEGER NOT NULL,
+                activated INTEGER NOT NULL, last_seen INTEGER NOT NULL, offline INTEGER NOT NULL, serial INTEGER NOT NULL,
                 PRIMARY KEY(license, mac));
+            CREATE INDEX devices_by_mac ON devices(mac);
             CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, license TEXT NOT NULL, text TEXT NOT NULL);
             CREATE INDEX events_by_license ON events(license, id);
         " }
@@ -226,21 +227,24 @@ fn issue(r: Record, mac_text: str, label_text: str, offline: bool) -> str needs 
     }
     let label = short(if label_text.trim().is_empty() { "a Mac" } else { label_text.trim() }, 80)
 
-    sql.tx_write(|mut tx: sql.Tx| -> () { provide { sql.InTx(tx.id()) } {
-        let known = sql"UPDATE devices SET last_seen = $now, label = $label, offline = $offline WHERE license = ${r.id} AND mac = $mac".exec()?
+    let serial = sql.tx_write(|mut tx: sql.Tx| -> i64 { provide { sql.InTx(tx.id()) } {
+        let last = sql"SELECT max(serial) FROM devices WHERE mac = $mac".scalar_opt<i64>()? ?? 0
+        let serial = std.num.max(now, last + 1)
+        let known = sql"UPDATE devices SET last_seen = $now, label = $label, offline = $offline, serial = $serial WHERE license = ${r.id} AND mac = $mac".exec()?
         if known == 0 {
             let used = sql"SELECT count(*) FROM devices WHERE license = ${r.id}".scalar<i64>()?
             if used >= r.max_devices { fail denied(403, "too_many_devices", if r.max_devices == 1 { "This license is already used on another Mac." } else { "This license is already used on ${r.max_devices} Macs." }) }
-            let _ = sql"INSERT INTO devices(license, mac, label, activated, last_seen, offline) VALUES(${r.id}, $mac, $label, $now, $now, $offline)".exec()?
+            let _ = sql"INSERT INTO devices(license, mac, label, activated, last_seen, offline, serial) VALUES(${r.id}, $mac, $label, $now, $now, $offline, $serial)".exec()?
             note(r.id, if offline { "License made for $label, which works offline" } else { "Activated on $label" })?
         }
+        serial
     } })?
 
     let check_in: Option<i64> = if offline { .None } else if r.check_in_days is .Some(days) { .Some(now / DAY + days) } else { .None }
     // Whichever comes first is the last day this file works.
     let sooner = if check_in is .Some(c) { if r.last_day is .Some(day) { c < day } else { true } } else { false }
     let l = license.License {
-        id: r.id.clone(), name: r.name.clone(), issued: now, last_day: if sooner { check_in } else { r.last_day }, check_in: sooner
+        id: r.id.clone(), name: r.name.clone(), issued: now, serial, last_day: if sooner { check_in } else { r.last_day }, check_in: sooner
         features: features_of(r), mac: move mac, unlock: license.encoded(unlock)
     }
     l.to_text(secret(p.signing))?

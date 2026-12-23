@@ -46,6 +46,8 @@ test "activating takes a place, coming back doesn't, and removing frees it" {
         let first = read_back(activate(ask(r, macs[0]))?)?
         // Works for thirty days without the server, although the license lasts longer.
         assert first.mac == macs[0] && first.id == id && first.check_in && first.last_day == .Some(NOW / DAY + 30)
+        // In the same second, and still told apart.
+        assert read_back(activate(ask(r, macs[0]))?)?.serial > first.serial
         assert first.features == ["pro", "video"] && first.has("pro") && !first.has("PRO")
         assert code(ask(r, macs[1])) == "" && code(ask(r, macs[0])) == ""
         assert code(ask(r, macs[2])) == "too_many_devices"
