@@ -175,7 +175,11 @@ test "time goes on for a license while the clock stays set back" {
         // Set back five years, once. The days still pass.
         let back = start - 1825 * DAY
         assert check_at(desk, back) is .Valid(_)
-        for day in 1..9i64 { assert check_at(desk, back + day * DAY) is .Valid(_) }
+        for day in 1..9i64 {
+            assert check_at(desk, back + day * DAY) is .Valid(_)
+            // Not five years, or the app would never ask for a new one in time.
+            assert provide { At(back + day * DAY) } { desk.days_left() } == .Some(10 - day)
+        }
         assert check_at(desk, back + 13 * DAY) is .Expired(_)
         // Being put right again costs an honest user nothing.
         let other = Desk.new(dir.join("other")?, Trust { key: public_half(signing).to_vec() })
@@ -388,5 +392,36 @@ test "locked programs open with a license and only then" {
         desk.remove_programs(dir.join("precious/run-1")?)
         assert std.sys.Fs.exists(dir.join("precious/run-1")?)?
         assert stays_locked(desk, app)?
+    } }
+}
+
+test "locked data opens in memory, and only with a license that is valid now" {
+    provide { std.sys.Host, Security } { provide { Crypto.System } {
+        let dir = std.r#test.TempDir.with_prefix("license")?
+        defer std.r#test.TempDir.close(move dir)?
+        let signing = Crypto.new_key()?
+        let content = Crypto.new_key()?
+        let desk = Desk.new(dir.join("data")?, Trust { key: public_half(signing).to_vec() })
+        let plain = dir.join("presets.json")?
+        let locked = dir.join("presets.locked")?
+        std.sys.Fs.write_atomic(plain, b"the good part")?
+        lock_program(plain, locked, public_half(content))?
+        assert !std.text.from_utf8_lossy(std.sys.Fs.read(locked)?).contains("good part")
+        let none: Option<Vec<u8>> = try desk.unlock_data(locked)
+        assert none is .None
+
+        let today = now_s() / DAY
+        assert desk.install(issue(desk, signing, content, "a", .Some(today + 5), 0)?)? is .Valid(_)
+        assert desk.unlock_data(locked)? == b"the good part"
+        // Nothing readable was left behind.
+        for e in std.sys.Fs.list(dir.join("data")?)? { assert e.name != "unlocked-programs" && e.name != "presets.json" }
+        provide { At(now_s() + 9 * DAY) } {
+            let ended: Option<Vec<u8>> = try desk.unlock_data(locked)
+            assert ended is .None
+        }
+        // A license of another seller, or a file that was changed.
+        lock_program(plain, locked, public_half(Crypto.new_key()?))?
+        let foreign: Option<Vec<u8>> = try desk.unlock_data(locked)
+        assert foreign is .None
     } }
 }

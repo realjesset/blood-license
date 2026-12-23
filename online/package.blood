@@ -1,0 +1,10 @@
+/// Gets licenses from a license server, for apps whose customers type a key. It uses the `curl` that
+/// comes with macOS, because Blood's own TLS isn't audited yet.
+Package {
+    name: "license.online"
+    version: "0.1.0" // x-release-please-version
+    caps: [.Clock, .Fs, .Process]
+    test_caps: [.Env, .Net, .Random, .Stdio]
+    deps: [Dep { name: "license", caps: [.Clock, .Fs], allow_ffi: true }]
+    ffi: Ffi {}
+}

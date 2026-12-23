@@ -1,0 +1,149 @@
+/// What each page shows. The pages are plain functions from these to HTML and never read the
+/// database, so that they can be drawn and tested with made-up data.
+namespace server
+
+/// Around every page that needs a login.
+pub struct Frame {
+    /// Goes into every form as a hidden field called `form_token`.
+    pub form_token: str
+    pub section: Section
+    /// Said once, at the top, after something worked. Empty if there is nothing to say.
+    pub notice: str = ""
+    /// What went wrong with the form that was just sent. Empty if nothing did.
+    pub problem: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum Section { Licenses, Products, Activity, Settings }
+
+@derive(Copy, Eq)
+pub enum Standing { Active, EndsSoon, Ended, Suspended }
+
+pub struct ProductChoice { pub id: str, pub name: str }
+
+// GET /licenses?q=&product=&standing=&page=
+pub struct LicensesPage {
+    pub products: Vec<ProductChoice>
+    pub query: str = ""
+    pub product: str = ""
+    pub standing: Option<Standing> = .None
+    pub rows: Vec<LicenseRow>
+    /// Of all licenses that match, on every page.
+    pub total: u64
+    /// Counts from 1.
+    pub page: u64 = 1
+    pub pages: u64 = 1
+    /// For the numbers at the top. Of all licenses, whatever is searched for.
+    pub active: u64
+    pub ends_soon: u64
+    pub devices: u64
+}
+
+pub struct LicenseRow {
+    pub id: str
+    pub name: str
+    pub email: str
+    pub product: str
+    pub standing: Standing
+    pub devices: u64
+    pub max_devices: u64
+    /// Such as 2027-03-09, or empty if it never ends.
+    pub last_day: str
+}
+
+// GET /licenses/new, POST /licenses. Holds what was typed when there was a problem.
+pub struct NewLicensePage {
+    pub products: Vec<ProductChoice>
+    /// Fields: product, name, email, max_devices, last_day, check_in_days, features, note.
+    pub product: str = ""
+    pub name: str = ""
+    pub email: str = ""
+    pub max_devices: str = "1"
+    pub last_day: str = ""
+    /// How many days the app works without reaching the server. Empty means it never has to, and
+    /// then suspending the license doesn't reach a Mac that already has it.
+    pub check_in_days: str = "30"
+    /// Separated by commas. The app decides what they mean.
+    pub features: str = ""
+    pub note: str = ""
+}
+
+// GET /licenses/{id}
+pub struct LicensePage {
+    pub id: str
+    /// What the customer types into the app. Such as K7QF2-9XWPM-3HRTC-V8NDL-Y5BJG.
+    pub key: str
+    pub product: str
+    pub standing: Standing
+    pub created: str
+    // POST /licenses/{id} changes these. The fields are named like those of a new license.
+    pub name: str
+    pub email: str
+    pub max_devices: str
+    pub last_day: str
+    pub check_in_days: str
+    pub features: str
+    pub note: str
+    pub devices: Vec<DeviceRow>
+    /// Newest first.
+    pub events: Vec<EventRow>
+    /// The license for a Mac that can't go online, right after it was made. Empty otherwise.
+    pub offline_license: str = ""
+    // POST /licenses/{id}/suspend, /licenses/{id}/allow (no fields)
+    // POST /licenses/{id}/offline: mac, label. Makes a license for a Mac that can't go online.
+    // POST /licenses/{id}/devices/remove: mac
+}
+
+pub struct DeviceRow {
+    /// The code of the Mac. Long, so show only its end.
+    pub mac: str
+    pub label: str
+    pub activated: str
+    pub last_seen: str
+    /// It was given a license by hand and never talks to the server.
+    pub offline: bool
+}
+
+pub struct EventRow {
+    /// Such as 2027-03-09 14:05 UTC.
+    pub at: str
+    /// A sentence, such as "Activated on Studio Mac".
+    pub text: str
+    pub license_id: str = ""
+    pub license_name: str = ""
+}
+
+// GET /products
+pub struct ProductsPage { pub rows: Vec<ProductRow> }
+pub struct ProductRow { pub id: str, pub name: str, pub licenses: u64, pub created: str }
+
+// GET /products/new, POST /products
+pub struct NewProductPage { pub name: str = "" }
+
+// GET /products/{id}
+pub struct ProductPage {
+    pub id: str
+    pub name: str
+    pub created: str
+    pub licenses: u64
+    /// The source file that the app needs. Also at GET /products/{id}/trust.blood?namespace=…
+    pub trust_file: str
+    /// Where this server is reached, for the app. Such as https://licenses.example.com.
+    pub server_address: str
+}
+
+// GET /activity?page=
+pub struct ActivityPage { pub events: Vec<EventRow>, pub page: u64 = 1, pub pages: u64 = 1 }
+
+// GET /settings
+pub struct SettingsPage {
+    pub tokens: Vec<TokenRow>
+    /// A token that was just made. It is shown this once. Empty otherwise.
+    pub new_token: str = ""
+    pub version: str
+    // POST /tokens: name. POST /tokens/remove: id. POST /logout, POST /logout-everywhere (no fields)
+}
+pub struct TokenRow { pub id: str, pub name: str, pub created: str, pub last_used: str }
+
+// GET /login, POST /login: password
+pub struct LoginPage { pub problem: str = "", pub form_token: str }

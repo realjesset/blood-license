@@ -1,0 +1,93 @@
+namespace server
+
+const CONFIG: Config = Config { address: "https://licenses.example.com", version: "0" }
+
+/// What a browser gets. `cookie` is the whole header.
+priv fn look(path: str, cookie: str) -> http.Response needs { http.App } { http.call(.Get, path, "Host: x\r\nCookie: $cookie\r\n") }
+priv fn send(path: str, cookie: str, form: str) -> http.Response needs { http.App } { http.call(.Post, path, "Host: x\r\nCookie: $cookie\r\nContent-Type: application/x-www-form-urlencoded\r\n", form) }
+priv fn call(path: str, token: str, json: str) -> http.Response needs { http.App } { http.call(if json.is_empty() { .Get } else { .Post }, path, "Host: x\r\nAuthorization: Bearer $token\r\nContent-Type: application/json\r\n", json) }
+
+/// The body of a license from the server, unless it refused.
+priv fn text_of(r: http.Response) -> str { if r.body is .Text(t) { t.clone() } else { "" } }
+
+test "nothing is shown or changed without the password, and forms need their token" {
+    provide { std.sys.Stdio.Null, license.Security, std.sys.Random.Live, sql.sqlite.Memory, At(NOW) } { provide { license.Crypto.System } { provide { Site(CONFIG) } {
+        sql.migrate(migrations())?
+        let password = new_password()?
+        for i in 0..PAGES.len() {
+            let (method, path) = PAGES[i]
+            if path.starts_with("/v1/") || path.starts_with("/assets") || path == "/health" || path == "/login" { continue }
+            let there = path.replace("{id}", "x").replace("{action}", "suspend")
+            let r = if method is .Get { look(there, "session=nonsense") } else { send(there, "", "form_token=x&name=A") }
+            assert r.status == if method is .Get { 303 } else { 403 }
+        }
+        for path in TOKEN_ROUTES { assert send(path, "", "name=x").status == 403 }
+        assert products()?.is_empty()
+
+        assert send("/login", "", "password=wrong").status == 403
+        let r = send("/login", "", "password=$password")
+        let set = r.header("set-cookie") ?? ""
+        assert r.status == 303 && set.contains("HttpOnly") && set.contains("Secure") && set.contains("SameSite=Strict")
+        let cookie = set.split(";")[0].clone()
+        assert look("/licenses", cookie).status == 200
+        let token = form_token(cookie.split("=")[1])?
+        assert send("/products", cookie, "name=App").status == 403
+        assert send("/products", cookie, "name=App&form_token=$token").header("location") == .Some("/products/app?done=product")
+        assert send("/licenses", cookie, "form_token=$token&product=app&name=&max_devices=1").status == 422
+        assert send("/licenses", cookie, "form_token=$token&product=app&name=B&max_devices=1").status == 303
+        let id = find("", "", .None, 1)?.rows[0].id.clone()
+        assert send("/licenses/$id/suspend", cookie, "form_token=$token").status == 303 && record(id)?.suspended
+        assert send("/licenses/$id/nonsense", cookie, "form_token=$token").status == 404
+        assert send("/logout", cookie, "form_token=$token").status == 303
+        assert look("/licenses", cookie).status == 303
+    } } }
+}
+
+test "every answer has the headers that keep a browser safe" {
+    provide { std.sys.Stdio.Null, license.Security, std.sys.Random.Live, sql.sqlite.Memory, At(NOW) } { provide { license.Crypto.System } { provide { Site(CONFIG) } {
+        sql.migrate(migrations())?
+        for path in ["/login", "/nothing", "/health", "/assets/app.css", "/v1/licenses", "/licenses"] {
+            let r = look(path, "")
+            assert (r.header("content-security-policy") ?? "").contains("default-src 'none'")
+            assert r.header("x-content-type-options") == .Some("nosniff")
+        }
+        assert look("/nothing", "").status == 404
+    } } }
+}
+
+test "the API makes licenses for a token and activates them for a key" {
+    provide { std.sys.Stdio.Null, license.Security, std.sys.Random.Live, sql.sqlite.Memory, At(NOW) } { provide { license.Crypto.System } { provide { Site(CONFIG) } {
+        sql.migrate(migrations())?
+        let _ = add_product("App")?
+        let token = add_token("shop")?
+        let new = "{\"product\":\"app\",\"name\":\"A \\\"quote\\\"\",\"max_devices\":1,\"features\":[\"pro\"]}"
+        assert call("/v1/licenses", "wrong", new).status == 401 && call("/v1/licenses", "", new).status == 401
+        let made = call("/v1/licenses", token, new)
+        assert made.status == 201
+        let l = std.json.decode<LicenseJson>(text_of(made))?
+        assert l.features == ["pro"] && l.check_in_days == .Some(30)
+        assert call("/v1/licenses", token, "{").status == 400
+        assert call("/v1/licenses", token, "{\"product\":\"none\",\"name\":\"A\"}").status == 404
+
+        let ask = "{\"product\":\"app\",\"key\":\"${l.key}\",\"mac\":\"${mac()?}\",\"label\":\"Studio\"}"
+        let r = call("/v1/activate", "", ask)
+        assert r.status == 200
+        let p = product("app")?
+        assert license.read(std.json.decode<Activated>(text_of(r))?.license, license.public_half(secret(p.signing))) is .Some(_)
+        assert text_of(call("/v1/licenses/${l.id}", token, "")).contains("Studio")
+        let list = text_of(call("/v1/licenses", token, ""))
+        assert list.contains("\"device_count\":1") && !list.contains("Studio")
+        assert call("/v1/licenses", token, "{\"product\":\"app\",\"name\":\"A\",\"features\":[\"a,b\"]}").status == 422
+        assert call("/v1/licenses/${l.id}/suspend", token, "{}").status == 200
+        let refused = call("/v1/activate", "", ask)
+        assert refused.status == 403 && text_of(refused).contains("\"suspended\"")
+        assert call("/v1/activate", "", "nonsense").status == 400
+    } } }
+}
+
+test "where to listen is read strictly" {
+    assert read_listen("0.0.0.0:80") == .Some((0, 80))
+    assert read_listen("127.0.0.1:4180") == .Some((http.LOOPBACK, 4180))
+    for bad in ["", "4180", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:99999", "1.2.3:80", "1.2.3.256:80", "localhost:80"] { assert read_listen(bad) is .None }
+    assert is_namespace("app.core_2") && !is_namespace("") && !is_namespace("a b") && !is_namespace("a\"") && !is_namespace("2a")
+}

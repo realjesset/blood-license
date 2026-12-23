@@ -1,0 +1,247 @@
+/// The pieces the pages share. Fixed markup is written with `raw`. Everything that comes from a
+/// struct goes through `text`, also inside an attribute.
+namespace server
+
+/// An attribute whose value isn't fixed.
+priv fn set(mut b: http.HtmlBuf, name: str, value: str) {
+    b.raw(" $name=\"")
+    b.text(value)
+    b.raw("\"")
+}
+
+priv fn hidden(mut b: http.HtmlBuf, name: str, value: str) {
+    b.raw("<input type=\"hidden\" name=\"$name\"")
+    set(mut b, "value", value)
+    b.raw(">")
+}
+
+/// `prefix`, then `id` made safe for a path or a query, then `suffix`.
+priv fn address(prefix: str, id: str, suffix: str) -> str {
+    let out = prefix.clone()
+    std.enc.push_percent(mut out, id, .Component)
+    out.push(suffix)
+    out
+}
+
+priv fn link(mut b: http.HtmlBuf, href: str, label: str) {
+    b.raw("<a")
+    set(mut b, "href", href)
+    b.raw(">")
+    b.text(label)
+    b.raw("</a>")
+}
+
+/// Opens a form that posts to `action`. `attrs` is fixed markup.
+priv fn post_form(mut b: http.HtmlBuf, f: Frame, action: str, attrs: str) {
+    b.raw("<form method=\"post\"$attrs")
+    set(mut b, "action", action)
+    b.raw(">")
+    hidden(mut b, "form_token", f.form_token)
+}
+
+/// A form of one button for something that can't be undone or that hurts a customer. With
+/// JavaScript it asks first, in the words given here.
+priv fn asking_form(mut b: http.HtmlBuf, f: Frame, action: str, ask: Ask) {
+    b.raw("<form method=\"post\"")
+    set(mut b, "action", action)
+    set(mut b, "data-confirm", ask.question)
+    set(mut b, "data-confirm-text", ask.what_happens)
+    set(mut b, "data-confirm-action", ask.button)
+    b.raw(">")
+    hidden(mut b, "form_token", f.form_token)
+}
+
+priv struct Ask {
+    question: str
+    what_happens: str
+    button: str
+}
+
+/// 10000 as "10,000".
+priv fn count(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+priv fn plural(n: u64, one: str, many: str) -> str {
+    if n == 1 { "1 $one" } else { "${count(n)} $many" }
+}
+
+priv fn standing_word(s: Standing) -> str {
+    match s {
+        .Active => "Active"
+        .EndsSoon => "Ends soon"
+        .Ended => "Ended"
+        .Suspended => "Suspended"
+    }
+}
+
+/// How a standing is written in an address, and its class in the style sheet.
+priv fn standing_key(s: Standing) -> str {
+    match s {
+        .Active => "active"
+        .EndsSoon => "ends_soon"
+        .Ended => "ended"
+        .Suspended => "suspended"
+    }
+}
+
+/// The word with a mark of its own shape before it, so that it doesn't rest on color.
+priv fn standing_mark(mut b: http.HtmlBuf, s: Standing) {
+    b.raw("<span class=\"standing ${standing_key(s)}\">${standing_word(s)}</span>")
+}
+
+/// A day, or what it means when there is none.
+priv fn day_or(mut b: http.HtmlBuf, day: str, otherwise: str) {
+    if day.is_empty() {
+        b.raw("<span class=\"muted\">$otherwise</span>")
+    } else {
+        b.text(day)
+    }
+}
+
+/// A labeled field. All of it is fixed but the value.
+priv struct Field {
+    label: str
+    name: str
+    value: view str
+    /// More attributes, such as ` type="email" required`.
+    attrs: str = ""
+    /// More classes: ` wide` takes the whole row, ` short` is for a number.
+    shape: str = ""
+    /// A line below the field.
+    hint: str = ""
+}
+
+priv fn input(mut b: http.HtmlBuf, f: Field) {
+    b.raw("<div class=\"field${f.shape}\"><label for=\"${f.name}\">${f.label}</label><input id=\"${f.name}\" name=\"${f.name}\"${f.attrs}")
+    set(mut b, "value", f.value)
+    described(mut b, f.name, f.hint)
+}
+
+priv fn textarea(mut b: http.HtmlBuf, f: Field) {
+    b.raw("<div class=\"field wide\"><label for=\"${f.name}\">${f.label}</label><textarea id=\"${f.name}\" name=\"${f.name}\" rows=\"3\"")
+    if !f.hint.is_empty() { b.raw(" aria-describedby=\"${f.name}-hint\"") }
+    b.raw(">")
+    b.text(f.value)
+    b.raw("</textarea>")
+    hint_line(mut b, f.name, f.hint)
+}
+
+/// Ends an `<input` and its field, tying the hint to it.
+priv fn described(mut b: http.HtmlBuf, name: str, hint: str) {
+    if !hint.is_empty() { b.raw(" aria-describedby=\"$name-hint\"") }
+    b.raw(">")
+    hint_line(mut b, name, hint)
+}
+
+priv fn hint_line(mut b: http.HtmlBuf, name: str, hint: str) {
+    if !hint.is_empty() { b.raw("<p class=\"hint\" id=\"$name-hint\">$hint</p>") }
+    b.raw("</div>")
+}
+
+priv fn option(mut b: http.HtmlBuf, value: str, label: str, chosen: bool) {
+    b.raw("<option")
+    set(mut b, "value", value)
+    if chosen { b.raw(" selected") }
+    b.raw(">")
+    b.text(label)
+    b.raw("</option>")
+}
+
+/// A button that copies what the element called `target` holds. It only shows with JavaScript.
+/// `main` is for what people come to the page for.
+priv fn copy_button(mut b: http.HtmlBuf, target: str, label: str, main: bool) {
+    let look = if main { "button primary" } else { "button" }
+    b.raw("<button type=\"button\" class=\"$look\" data-copy=\"$target\" hidden>$label</button>")
+}
+
+/// What a list says when it has nothing to show, and the one thing to do next.
+priv struct Empty {
+    title: str
+    words: str
+    /// Where the button leads, and what it says. Without them there is no button.
+    href: str = ""
+    action: str = ""
+}
+
+priv fn empty(mut b: http.HtmlBuf, e: Empty) {
+    b.raw("<div class=\"empty\"><h2>${e.title}</h2><p>${e.words}</p>")
+    if !e.href.is_empty() { b.raw("<a class=\"button primary\" href=\"${e.href}\">${e.action}</a>") }
+    b.raw("</div>")
+}
+
+/// Opens a table. `columns` are fixed. An empty one is the column of buttons. The roles keep it
+/// a table for a screen reader on a phone, where the style sheet stacks its cells.
+priv fn table_start(mut b: http.HtmlBuf, caption: str, columns: [str]) {
+    b.raw("<div class=\"table-wrap\"><table role=\"table\"><caption class=\"sr-only\">$caption</caption><thead role=\"rowgroup\"><tr role=\"row\">")
+    for c in columns {
+        if c.is_empty() {
+            b.raw("<th role=\"columnheader\" scope=\"col\"><span class=\"sr-only\">Actions</span></th>")
+        } else {
+            b.raw("<th role=\"columnheader\" scope=\"col\">$c</th>")
+        }
+    }
+    b.raw("</tr></thead><tbody role=\"rowgroup\">")
+}
+
+/// Opens a row with the cell that names it. HTML ends a cell and a row by itself where the next
+/// one starts.
+priv fn row_start(mut b: http.HtmlBuf) {
+    b.raw("<tr role=\"row\"><th role=\"rowheader\" scope=\"row\">")
+}
+
+/// Opens the next cell. On a phone `label` is shown before the value.
+priv fn cell(mut b: http.HtmlBuf, label: str) {
+    b.raw("<td role=\"cell\" data-label=\"$label\">")
+}
+
+/// Opens the cell that stands at the end of the row's first line on a phone: a status or a button.
+priv fn end_cell(mut b: http.HtmlBuf) {
+    b.raw("<td role=\"cell\" class=\"at-end\">")
+}
+
+priv fn table_end(mut b: http.HtmlBuf) {
+    b.raw("</tbody></table></div>")
+}
+
+/// The way to the pages before and after this one. `base` is the address up to the page number.
+priv fn pager(mut b: http.HtmlBuf, base: str, page: u64, pages: u64) {
+    if pages <= 1 { return }
+    b.raw("<nav class=\"pager\" aria-label=\"Pages\"><p>Page ${count(page)} of ${count(pages)}</p><div>")
+    pager_step(mut b, base, if page > 1 { .Some(page - 1) } else { .None }, "prev", "Previous")
+    pager_step(mut b, base, if page < pages { .Some(page + 1) } else { .None }, "next", "Next")
+    b.raw("</div></nav>")
+}
+
+priv fn pager_step(mut b: http.HtmlBuf, base: str, to: Option<u64>, rel: str, label: str) {
+    let .Some(page) = to else {
+        b.raw("<span class=\"button\" aria-disabled=\"true\">$label</span>")
+        return
+    }
+    b.raw("<a class=\"button\" rel=\"$rel\"")
+    set(mut b, "href", "${base}page=$page")
+    b.raw(">$label</a>")
+}
+
+/// What happened, newest first. `with_license` adds whose license it was.
+priv fn events(mut b: http.HtmlBuf, rows: Vec<EventRow>, with_license: bool) {
+    b.raw(if with_license { "<ol class=\"events wide\">" } else { "<ol class=\"events\">" })
+    for e in rows {
+        b.raw("<li><span class=\"when\">")
+        b.text(e.at)
+        b.raw("</span><span class=\"what\">")
+        b.text(e.text)
+        b.raw("</span>")
+        if with_license && !e.license_id.is_empty() {
+            link(mut b, address("/licenses/", e.license_id, ""), if e.license_name.is_empty() { e.license_id } else { e.license_name })
+        }
+        b.raw("</li>")
+    }
+    b.raw("</ol>")
+}

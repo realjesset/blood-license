@@ -19,6 +19,16 @@ Signatures are ECDSA with SHA-256. Encryption is ECIES with AES-GCM. All of it i
 | Editing or deleting the file with that time | It is signed, and the license is useless without it |
 | Reading or starting locked programs without a license | They are encrypted |
 
+## How hard is it to crack?
+
+| What you do | What a cracker without a license has to do |
+| --- | --- |
+| Only check the license | Change one place in the program. Not hard for someone with experience |
+| Also strip names and check near the paid work | Find and change several places |
+| Also lock programs or data | Get hold of a valid license first. What is encrypted can't be guessed or patched in |
+
+Mangling the code itself isn't part of this package. It would slow down reading, but the code would still all be there. Encryption leaves it out.
+
 ## What it can't stop
 
 No licensing can stop someone who controls the computer the app runs on. Know what is left:
@@ -33,7 +43,7 @@ No licensing can stop someone who controls the computer the app runs on. Know wh
 
 - Apple hasn't documented the attribute (`toid`) that lets an app without entitlements keep a Secure Enclave key. If a macOS update removes it, customers need new licenses.
 - Blood is pre-alpha.
-- Version 0.1.0 was reviewed by three AI models in several rounds, independently, and what they found was fixed or is listed above. **No human security firm has audited it.**
+- Each version was reviewed by three AI models in several rounds, independently, and what they found was fixed or is listed above. That includes the license server. **No human security firm has audited it.**
 
 ## Report a problem
 

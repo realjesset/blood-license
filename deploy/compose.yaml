@@ -1,0 +1,23 @@
+# The license server with HTTPS in front. Set DOMAIN in a file called .env next to this one, then:
+#   docker compose up -d
+#   docker compose exec server blood-license-server password
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      BLOOD_LICENSE_ADDRESS: https://${DOMAIN:?Set DOMAIN in .env, such as DOMAIN=licenses.example.com}
+    volumes:
+      - data:/var/lib/blood-license
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    command: caddy reverse-proxy --from ${DOMAIN} --to server:4180
+    volumes:
+      - caddy:/data
+volumes:
+  data:
+  caddy:

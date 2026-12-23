@@ -1,0 +1,159 @@
+namespace server
+
+const VERSION: str = "0.1.0" // x-release-please-version
+const DATABASE: str = "server.db"
+/// Only the user that runs the server may open the folder.
+const PRIVATE: u32 = 448 // 0o700
+const MAX_BODY: u64 = 64 * 1024
+/// Fewer than the files that most systems let a program have open.
+const MAX_CONNECTIONS: u64 = 800
+/// How long a request may stand still while it is being sent.
+const SLOWEST_MS: u64 = 10_000
+
+const USAGE: str = "usage:
+  blood-license-server serve               run the server
+  blood-license-server password            make a new password for the web page, and log everyone out
+  blood-license-server import NAME FOLDER  add an app with the keys and revoked Macs of `blood-license`
+
+settings, as environment variables:
+  BLOOD_LICENSE_DATA     folder for the database (default: /var/lib/blood-license)
+  BLOOD_LICENSE_ADDRESS  where people reach the server, such as https://licenses.example.com
+  BLOOD_LICENSE_LISTEN   where it listens (default: 127.0.0.1:4180)"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, license.Security } { provide { license.Crypto.System } {
+        try { run(std.os.args())? } catch {
+            Denied { message, .. } => failed(message)
+            license.CryptoFailed { what } => failed("Cryptography failed at $what.")
+            std.sys.IoError { kind, path } => failed("${kind.message()}: $path")
+            e => failed(std.text.show(e))
+        }
+    } }
+}
+
+priv fn failed(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(why)
+    1
+}
+
+/// Has every change on the disk before anyone is told about it. The database wouldn't by itself, and
+/// forgets it when it has to open its file again, so this is said before every change.
+fn keep_commits() needs { sql.sqlite.Sqlite } fails { sql.Error } {
+    sql.sqlite.Sqlite.pragma_exec("synchronous = FULL")?
+    // macOS otherwise only promises the order. Other systems ignore it.
+    sql.sqlite.Sqlite.pragma_exec("fullfsync = ON")?
+}
+
+fn run(args: Vec<str>) -> u8 needs { license.Crypto, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio } fails { Denied, license.CryptoFailed, sql.Error, std.sys.IoError } {
+    let does = args.get_cloned(0) ?? ""
+    if !((args.len() == 1 && (does == "serve" || does == "password")) || (args.len() == 3 && does == "import")) {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let data = std.sys.Env.var_non_empty("BLOOD_LICENSE_DATA") ?? "/var/lib/blood-license"
+    if !std.sys.Fs.exists(data)? { std.sys.Fs.create_dir_mode(data, PRIVATE)? }
+    if std.sys.Fs.stat(data)?.mode % 64 != 0 { fail denied(500, "open_folder", "Others on this computer may read $data, and it holds your secret keys. Run: chmod 700 '$data'") }
+
+    // Before anything touches the database, which a newer version may change.
+    let running = std.sys.Fs.open(std.path.join(data, "server.lock"), .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move running)
+    if does == "serve" {
+        try { std.sys.Fs.lock(running, .ExclusiveNonBlocking)? } catch {
+            std.sys.IoError { kind, path } => if kind is .WouldBlock { fail denied(500, "running", "A server with the database in $data is already running.") } else { fail std.sys.io(kind, path) }
+        }
+    }
+    let setup = std.sys.Fs.open(std.path.join(data, "setup.lock"), .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move setup)
+    std.sys.Fs.lock(setup, .Exclusive)?
+    provide { sql.sqlite.Open(std.path.join(data, DATABASE), sql.sqlite.OpenOptions {}) } {
+        keep_commits()?
+        let _ = sql.migrate(migrations())?
+        std.sys.Fs.lock(setup, .Unlock)?
+        match does {
+            "password" => std.sys.Stdio.eprintln("The new password is ${new_password()?}\nEveryone is logged out. API tokens still work: remove those you don't know on the settings page.")
+            "import" => std.sys.Stdio.eprintln("Added ${import_product(args[1], args[2])?}. Its licenses from before stay as they are.")
+            _ => serve()?
+        }
+    }
+    0
+}
+
+/// The keys as `blood-license` keeps them.
+@derive(std.Json) struct KeysFile { signing: str, content: str }
+
+/// What matters here of its list of licenses.
+@derive(std.Json) struct LedgerFile { entries: Vec<LedgerEntry> }
+@derive(std.Json) struct LedgerEntry { license: license.License, text: str, revoked: bool = false }
+
+fn import_product(name: str, folder: str) -> str needs { license.Crypto, sql.Db, std.sys.Clock, std.sys.Fs } fails { Denied, sql.Error, std.sys.IoError } {
+    let keys = read_import<KeysFile>(std.path.join(folder, "keys.json"))?
+    // Without it, the next version of the app would accept revoked Macs again.
+    let ledger = read_import<LedgerFile>(std.path.join(folder, "licenses.json"))?
+    if !work(secret(keys.signing), secret(keys.content)) { fail denied(500, "bad_keys", "The keys in $folder are damaged. Use your backup.") }
+    sql.tx_write(|mut tx: sql.Tx| -> str { provide { sql.InTx(tx.id()) } {
+        let id = add_product_with(name, keys.signing, keys.content)?
+        for e in ledger.entries {
+            // What was signed counts, so that a damaged list can't let a revoked Mac back in.
+            let signed = license.read(e.text, license.public_half(secret(keys.signing)))
+            if signed != .Some(e.license.clone()) { fail denied(500, "bad_import", "The list of licenses in $folder is damaged, or belongs to other keys. Use your backup.") }
+            note_serial(e.license.mac, e.license.serial)?
+            if e.revoked { let _ = sql"INSERT INTO revoked(product, mac) VALUES($id, ${e.license.mac}) ON CONFLICT DO NOTHING".exec()? }
+        }
+        id
+    } })?
+}
+
+fn read_import<T: std.Json>(path: str) -> T needs { std.sys.Fs } fails { Denied, std.sys.IoError } {
+    try { std.json.decode<T>(std.sys.Fs.read_text(path)?)? } catch {
+        std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+        std.Malformed { .. } | std.json.Bad { .. } => fail denied(500, "bad_import", "$path is damaged. Use your backup.")
+    }
+}
+
+/// Whether both keys do what they are for.
+fn work(signing: Vec<u8>, content: Vec<u8>) -> bool needs { license.Crypto } {
+    if signing.len() != license.KEY_LEN || content.len() != license.KEY_LEN { return false }
+    try {
+        let signature = license.Crypto.sign(signing, b"test")?
+        let sealed = license.Crypto.seal(license.public_half(content), b"test")?
+        license.Crypto.verify(license.public_half(signing), b"test", signature) && license.Crypto.open(content, sealed)? == b"test"
+    } catch { license.CryptoFailed { .. } => false }
+}
+
+fn serve() needs { license.Crypto, sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio } fails { Denied, license.CryptoFailed, sql.Error, std.sys.IoError } {
+    let listen = std.sys.Env.var_non_empty("BLOOD_LICENSE_LISTEN") ?? "127.0.0.1:4180"
+    let .Some((ip, port)) = read_listen(listen) else { fail denied(500, "bad_listen", "BLOOD_LICENSE_LISTEN has to look like 127.0.0.1:4180, not $listen.") }
+    let address = std.sys.Env.var_non_empty("BLOOD_LICENSE_ADDRESS") ?? "http://$listen"
+    if address.ends_with("/") || !(address.starts_with("https://") || address.starts_with("http://")) { fail denied(500, "bad_address", "BLOOD_LICENSE_ADDRESS has to look like https://licenses.example.com, not $address.") }
+    // Not made here, because what a server prints ends up in logs.
+    if !has_password()? { std.sys.Stdio.eprintln("There is no password for the web page yet. Make one with: blood-license-server password") }
+
+    let listener = http.listen_on(ip, port)?
+    defer std.sys.Fs.close_quiet(move listener)
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer std.sys.Signals.close(move signals)?
+    std.sys.Stdio.eprintln("blood-license-server $VERSION is at $address")
+    let config = Config { address: move address, version: VERSION }
+    provide { Site(config) } {
+        try { http.serve_on_signals(listener, signals, http.ServeOptions { max_conns: MAX_CONNECTIONS, config: http.Config { max_body: MAX_BODY, read_progress_ms: SLOWEST_MS } }) { _ => .Continue }? } catch {
+            std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+            conflict => fail denied(500, "bad_routes", std.text.show(conflict))
+        }
+    }
+}
+
+fn read_listen(text: str) -> Option<(u32, u16)> {
+    let parts = text.split(":")
+    if parts.len() != 2 { return .None }
+    let port: Option<u64> = try std.num.parse_u64(parts[1])
+    let bytes = parts[0].split(".")
+    if bytes.len() != 4 { return .None }
+    let ip: u32 = 0
+    for b in bytes {
+        let n: Option<u64> = try std.num.parse_u64(b)
+        let .Some(v) = n else { return .None }
+        if v > 255 { return .None }
+        ip = ip * 256 + v.to_u32()
+    }
+    if port is .Some(p) && p >= 1 && p <= 65535 { .Some((ip, p.to_u16())) } else { .None }
+}

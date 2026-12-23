@@ -1,0 +1,163 @@
+namespace server
+
+/// A name that would close an attribute and start a script, if it weren't written as text.
+const EVIL: str = "\"><script>x"
+const EVIL_AS_TEXT: str = "&quot;&gt;&lt;script&gt;x"
+
+priv fn frame(section: Section) -> Frame { Frame { form_token: "tok", section } }
+
+priv fn times(html: http.SafeHtml, part: str) -> u64 {
+    let text = html.as_str()
+    loop (from: u64 = 0, n: u64 = 0) {
+        let at = text.find_from(part, from) catch { NotFound { .. } => break n }
+        continue(at + part.len(), n + 1)
+    }
+}
+
+priv fn has(html: http.SafeHtml, part: str) -> bool { html.as_str().contains(part) }
+
+priv fn evil_license() -> LicensePage {
+    LicensePage {
+        id: EVIL, key: EVIL, product: EVIL, standing: .Active, created: EVIL, name: EVIL, email: EVIL, max_devices: EVIL,
+        last_day: EVIL, check_in_days: EVIL, features: EVIL, note: EVIL, offline_license: EVIL,
+        devices: [DeviceRow { mac: EVIL, label: EVIL, activated: EVIL, last_seen: EVIL, offline: false }],
+        events: [EventRow { at: EVIL, text: EVIL, license_id: EVIL, license_name: EVIL }],
+    }
+}
+
+/// Every page, with the hostile name in every place a struct has for text.
+priv fn evil_pages() -> Vec<http.SafeHtml> {
+    let f = Frame { form_token: EVIL, section: .Licenses, notice: EVIL, problem: EVIL }
+    let choice: Vec<ProductChoice> = [ProductChoice { id: EVIL, name: EVIL }, ProductChoice { id: "p2", name: "Tally" }]
+    [
+        licenses_page(f, LicensesPage {
+            products: choice.clone(), query: EVIL, product: EVIL, total: 1, pages: 3, page: 2, active: 1, ends_soon: 0, devices: 0,
+            rows: [LicenseRow { id: EVIL, name: EVIL, email: EVIL, product: EVIL, standing: .Ended, devices: 0, max_devices: 1, last_day: EVIL }],
+        }),
+        new_license_page(f, NewLicensePage { products: choice.clone(), product: EVIL, name: EVIL, email: EVIL, max_devices: EVIL, last_day: EVIL, check_in_days: EVIL, features: EVIL, note: EVIL }),
+        license_page(f, evil_license()),
+        license_page(f, LicensePage { standing: .Suspended, ..evil_license() }),
+        products_page(f, ProductsPage { rows: [ProductRow { id: EVIL, name: EVIL, licenses: 1, created: EVIL }] }),
+        new_product_page(f, NewProductPage { name: EVIL }),
+        product_page(f, ProductPage { id: EVIL, name: EVIL, created: EVIL, licenses: 1, trust_file: EVIL, server_address: EVIL }),
+        activity_page(f, ActivityPage { events: [EventRow { at: EVIL, text: EVIL, license_id: EVIL, license_name: EVIL }], page: 2, pages: 3 }),
+        settings_page(f, SettingsPage { tokens: [TokenRow { id: EVIL, name: EVIL, created: EVIL, last_used: EVIL }], new_token: EVIL, version: EVIL }),
+        login_page(LoginPage { problem: EVIL, form_token: EVIL }),
+        message_page(EVIL, EVIL),
+    ]
+}
+
+test "a name like \"><script>x stays text on every page" {
+    for page in evil_pages() {
+        assert has(page, EVIL_AS_TEXT)
+        assert !has(page, "<script>x")
+        // The one script is the file that the policy allows.
+        assert times(page, "<script") == 1 && has(page, "<script src=\"/assets/app.js\" defer></script>")
+    }
+}
+
+test "no page needs what the Content-Security-Policy refuses" {
+    for page in evil_pages() {
+        assert !has(page, " style=") && !has(page, "<style")
+        assert !has(page, " onclick=") && !has(page, " onsubmit=") && !has(page, " onchange=") && !has(page, "javascript:")
+        assert !has(page, "http://") && !has(page, "https://") && !has(page, "src=\"//")
+    }
+}
+
+test "every form that changes something is a plain post with the form token" {
+    for page in evil_pages() {
+        assert times(page, "method=\"post\"") == times(page, "name=\"form_token\" value=\"$EVIL_AS_TEXT\"")
+    }
+    let license = license_page(frame(.Licenses), LicensePage { devices: [], ..evil_license() })
+    // Changing it, an offline license, and suspending.
+    assert times(license, "method=\"post\"") == 3
+    assert times(settings_page(frame(.Settings), SettingsPage { tokens: [], version: "1" }), "method=\"post\"") == 3
+}
+
+test "without a product, the way to a first license starts with making a product" {
+    let list = licenses_page(frame(.Licenses), LicensesPage { products: [], rows: [], total: 0, active: 0, ends_soon: 0, devices: 0 })
+    assert has(list, "href=\"/products/new\"") && !has(list, "href=\"/licenses/new\"")
+    let form = new_license_page(frame(.Licenses), NewLicensePage { products: [] })
+    assert has(form, "href=\"/products/new\"") && !has(form, "<select")
+}
+
+test "an empty list says what to do next, and an empty search how to get back" {
+    let one: Vec<ProductChoice> = [ProductChoice { id: "p1", name: "Inkwell" }]
+    let none_yet = licenses_page(frame(.Licenses), LicensesPage { products: one.clone(), rows: [], total: 0, active: 0, ends_soon: 0, devices: 0 })
+    assert has(none_yet, "No licenses yet") && has(none_yet, "href=\"/licenses/new\"") && !has(none_yet, "<table")
+    let not_found = licenses_page(frame(.Licenses), LicensesPage { products: one.clone(), query: "zebra", rows: [], total: 0, active: 4, ends_soon: 0, devices: 0 })
+    assert has(not_found, "Nothing found") && has(not_found, "<a href=\"/licenses\">Show all</a>") && has(not_found, "value=\"zebra\"")
+    assert has(products_page(frame(.Products), ProductsPage { rows: [] }), "href=\"/products/new\"")
+    assert has(activity_page(frame(.Activity), ActivityPage { events: [] }), "Nothing has happened yet")
+}
+
+test "suspending says when it reaches a Mac and which Macs it never reaches" {
+    let checks_in = license_page(frame(.Licenses), LicensePage { check_in_days: "30", ..evil_license() })
+    assert has(checks_in, "when its days without a check-in are over, about 30 days from now at the latest, and never reaches one with an offline license")
+    assert has(checks_in, "/suspend\" data-confirm=") && !has(checks_in, "/allow\"")
+    let never = license_page(frame(.Licenses), LicensePage { check_in_days: "", ..evil_license() })
+    assert has(never, "never checks in, so suspending doesn’t reach a Mac that already has it")
+    let suspended = license_page(frame(.Licenses), LicensePage { standing: .Suspended, ..evil_license() })
+    assert has(suspended, "/allow\"") && !has(suspended, "/suspend\"")
+}
+
+test "removing a Mac or a token asks first, and says what an offline Mac keeps" {
+    let page = license_page(frame(.Licenses), LicensePage {
+        devices: [
+            DeviceRow { mac: "MAC-ONLINE-0123456789", label: "Studio Mac", activated: "2026-03-09", last_seen: "2026-12-20", offline: false },
+            DeviceRow { mac: "MAC-OFFLINE-0123456789", label: "", activated: "2026-03-09", last_seen: "", offline: true },
+        ],
+        ..evil_license()
+    })
+    assert has(page, "data-confirm=\"Remove Studio Mac?\" data-confirm-text=\"Its place is free for another Mac now.")
+    assert has(page, "data-confirm=\"Remove Unnamed Mac?\" data-confirm-text=\"This Mac never checks in, so the license it has keeps working.")
+    assert has(page, "name=\"mac\" value=\"MAC-OFFLINE-0123456789\"") && has(page, ">…23456789</code>") && has(page, "Never checks in")
+    let settings = settings_page(frame(.Settings), SettingsPage { tokens: [TokenRow { id: "t1", name: "Store", created: "2026-03-09", last_used: "" }], version: "1" })
+    assert has(settings, "data-confirm=\"Remove the token “Store”?\"") && has(settings, "name=\"id\" value=\"t1\"")
+}
+
+test "what is shown once is there to copy only when it was just made" {
+    let fresh = license_page(frame(.Licenses), LicensePage { offline_license: "LIC1.abc", ..evil_license() })
+    assert has(fresh, "data-copy=\"offline-license\"") && has(fresh, "readonly aria-labelledby=\"offline-title\">LIC1.abc</textarea>")
+    let usual = license_page(frame(.Licenses), LicensePage { offline_license: "", key: "K7QF2-9XWPM", ..evil_license() })
+    assert !has(usual, "offline-license") && has(usual, "data-copy=\"key\"") && has(usual, "id=\"key\">K7QF2-9XWPM</code>")
+    assert has(settings_page(frame(.Settings), SettingsPage { tokens: [], new_token: "blt_1", version: "1" }), "id=\"new-token\">blt_1</code>")
+    assert !has(settings_page(frame(.Settings), SettingsPage { tokens: [], version: "1" }), "new-token")
+}
+
+/// A search whose words need escaping in an address.
+priv fn search(page: u64, pages: u64) -> LicensesPage {
+    LicensesPage {
+        products: [ProductChoice { id: "p 2", name: "Tally" }, ProductChoice { id: "p3", name: "Inkwell" }], query: "a b&c", product: "p 2", standing: .Some(.EndsSoon),
+        rows: [LicenseRow { id: "L 1/2", name: "Ada", email: "", product: "Tally", standing: .EndsSoon, devices: 1, max_devices: 2, last_day: "" }],
+        total: 10_000, page, pages, active: 0, ends_soon: 0, devices: 0,
+    }
+}
+
+test "the pages before and after keep the search, and stop at both ends" {
+    let middle = licenses_page(frame(.Licenses), search(2, 200))
+    assert has(middle, "rel=\"prev\" href=\"/licenses?q=a%20b%26c&amp;product=p%202&amp;standing=ends_soon&amp;page=1\"")
+    assert has(middle, "rel=\"next\" href=\"/licenses?q=a%20b%26c&amp;product=p%202&amp;standing=ends_soon&amp;page=3\"")
+    assert has(middle, "Page 2 of 200") && has(middle, "10,000 licenses found") && has(middle, "href=\"/licenses/L%201%2F2\"")
+    assert has(middle, "<option value=\"p 2\" selected>") && has(middle, "<option value=\"ends_soon\" selected>") && has(middle, "Never ends")
+    let last = licenses_page(frame(.Licenses), search(200, 200))
+    assert has(last, "rel=\"prev\"") && !has(last, "rel=\"next\"") && has(last, "aria-disabled=\"true\">Next")
+    assert !has(licenses_page(frame(.Licenses), search(1, 1)), "class=\"pager\"")
+    // A page number that can't be doesn't stop the page from being written.
+    assert has(activity_page(frame(.Activity), ActivityPage { events: [], page: 0, pages: 3 }), "href=\"/activity?page=1\"")
+}
+
+test "the bar marks the section the page is in, and no other" {
+    let page = product_page(frame(.Products), ProductPage { id: "p1", name: "Inkwell", created: "", licenses: 1, trust_file: "", server_address: "" })
+    assert times(page, "aria-current=\"page\"") == 1 && has(page, "<a href=\"/products\" aria-current=\"page\">Products</a>")
+    assert has(page, "<title>Inkwell · Blood License</title>") && has(page, "href=\"/licenses?product=p1\">1 license</a>")
+    assert times(login_page(LoginPage { form_token: "tok" }), "aria-current") == 0
+}
+
+test "numbers and Mac codes are shortened without breaking them" {
+    assert count(0) == "0" && count(999) == "999" && count(1000) == "1,000" && count(10_000) == "10,000" && count(1_234_567) == "1,234,567"
+    assert plural(1, "license", "licenses") == "1 license" && plural(0, "license", "licenses") == "0 licenses"
+    assert ending("MAC-ABCDEFGHIJKL", 8) == "…EFGHIJKL" && ending("short", 8) == "short"
+    // Never cut inside a character: é is two bytes.
+    assert ending("ééééééééé", 9) == "…ééééé"
+}

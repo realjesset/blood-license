@@ -1,0 +1,201 @@
+/// Every page of the server with made-up data: full, empty and hostile.
+namespace preview
+
+const HOSTILE: str = "\"><script>alert(1)</script><b onmouseover='x'>&amp;"
+const LONG_NAME: str = "Wolfeschlegelsteinhausenbergerdorff Photographic & Typographic Cooperative of Greater Northumberland"
+const LONG_EMAIL: str = "accounts.payable+licenses-renewals-2027@wolfeschlegelsteinhausenbergerdorff-cooperative.example.co.uk"
+const MAC: str = "MAC-BHq3vXk0c1Zy8mE2pLw9TtR5uN7aJd4GfSoYbQeIiKxWlMzCnVhPgUrDjA6F"
+const KEY: str = "K7QF2-9XWPM-3HRTC-V8NDL-Y5BJG"
+const OFFLINE: str = "LIC1.eyJpZCI6IkwtMDAwNDIiLCJuYW1lIjoiQWRhIExvdmVsYWNlIiwibWFjIjoiTUFDLUJIcTN2WGswYzFaeThtRTJwTHc5VHRSNXVON2FKZDRHZlNvWWJRZUlpS3hXbE16Q25WaFBnVXJEakE2RiIsImxhc3RfZGF5IjoyMDg4MCwiZmVhdHVyZXMiOlsicHJvIiwiZXhwb3J0Il19.MEUCIQDc3vYk0mQ1ZP8nE2pLw9TtR5uN7aJd4GfSoYbQeIiKxAIgWlMzCnVhPgUrDjA6FBHq3vXk0c1Zy8mE2pLw9TtR5uM"
+const TRUST: str = "/// Whose licenses this version accepts. Written by the license server, so don't edit it by hand.\n/// Nothing in here is secret.\nnamespace inkwell\n\nconst LICENSE_KEY: str = \"BHq3vXk0c1Zy8mE2pLw9TtR5uN7aJd4GfSoYbQeIiKxWlMzCnVhPgUrDjA6FBHq3vXk0c1Zy8mE2pLw9TtR5uN7aJd4GfSoY\"\nconst LICENSE_SERVER: str = \"https://licenses.example.com\"\nconst REVOKED: [str; 0] = []\n"
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let out = std.os.args()[0].clone()
+    try {
+        std.sys.Fs.make_dir_all(out)?
+        let index = "<!doctype html><meta charset=\"utf-8\"><title>Preview</title><ul>"
+        for page in pages() {
+            std.sys.write_text(std.path.join(out, "${page.0}.html"), page.1.as_str())?
+            index.push("<li><a href=\"${page.0}.html\">${page.0}</a>")
+        }
+        std.sys.write_text(std.path.join(out, "index.html"), index)?
+        0
+    } catch {
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("can't write $path")
+            1
+        }
+    }
+}
+
+fn frame(section: server.Section) -> server.Frame { server.Frame { form_token: "tok", section } }
+
+fn said(section: server.Section, notice: str, problem: str) -> server.Frame {
+    server.Frame { form_token: "tok", section, notice: notice.clone(), problem: problem.clone() }
+}
+
+fn pages() -> Vec<(str, http.SafeHtml)> {
+    [
+        ("licenses", server.licenses_page(frame(.Licenses), licenses(50, products()))),
+        ("licenses-found", server.licenses_page(frame(.Licenses), server.LicensesPage { query: "ada", standing: .Some(.EndsSoon), total: 3, pages: 1, page: 1, rows: rows(3), ..licenses(0, products()) })),
+        ("licenses-nothing-found", server.licenses_page(frame(.Licenses), server.LicensesPage { query: "zebra crossing", product: "p2", total: 0, pages: 1, page: 1, ..licenses(0, products()) })),
+        ("licenses-empty", server.licenses_page(frame(.Licenses), server.LicensesPage { products: products(), rows: [], total: 0, active: 0, ends_soon: 0, devices: 0 })),
+        ("licenses-no-product", server.licenses_page(frame(.Licenses), server.LicensesPage { products: [], rows: [], total: 0, active: 0, ends_soon: 0, devices: 0 })),
+        ("licenses-hostile", server.licenses_page(said(.Licenses, HOSTILE, HOSTILE), server.LicensesPage { query: HOSTILE, product: HOSTILE, rows: hostile_rows(), total: 2, pages: 3, page: 2, ..licenses(0, hostile_products()) })),
+        ("new-license", server.new_license_page(frame(.Licenses), server.NewLicensePage { products: products() })),
+        ("new-license-problem", server.new_license_page(said(.Licenses, "", "The last day 2020-01-01 is already over. Choose a day that is still to come."), server.NewLicensePage { products: products(), product: "p2", name: "Grace Hopper", email: "grace@example.com", max_devices: "3", last_day: "2020-01-01", features: "pro, export", note: "Order 10482" })),
+        ("new-license-no-product", server.new_license_page(frame(.Licenses), server.NewLicensePage { products: [] })),
+        ("new-license-hostile", server.new_license_page(said(.Licenses, "", HOSTILE), server.NewLicensePage { products: hostile_products(), product: HOSTILE, name: HOSTILE, email: HOSTILE, max_devices: HOSTILE, last_day: HOSTILE, check_in_days: HOSTILE, features: HOSTILE, note: "</textarea>$HOSTILE" })),
+        ("license", server.license_page(frame(.Licenses), license(.Active, 3))),
+        ("license-created", server.license_page(said(.Licenses, "The license was created. Send the key to your customer.", ""), server.LicensePage { devices: [], events: events(1, false), ..license(.Active, 0) })),
+        ("license-offline", server.license_page(said(.Licenses, "The offline license for Lab Mac was created.", ""), server.LicensePage { offline_license: OFFLINE, ..license(.EndsSoon, 3) })),
+        ("license-ended", server.license_page(frame(.Licenses), server.LicensePage { last_day: "2026-11-30", ..license(.Ended, 2) })),
+        ("license-suspended", server.license_page(said(.Licenses, "The license is suspended.", ""), license(.Suspended, 2))),
+        ("license-never", server.license_page(frame(.Licenses), server.LicensePage { last_day: "", check_in_days: "", features: "", note: "", max_devices: "1", ..license(.Active, 1) })),
+        ("license-40-macs", server.license_page(frame(.Licenses), server.LicensePage { name: LONG_NAME, email: LONG_EMAIL, max_devices: "40", ..license(.Active, 40) })),
+        ("license-hostile", server.license_page(said(.Licenses, HOSTILE, HOSTILE), hostile_license())),
+        ("products", server.products_page(frame(.Products), server.ProductsPage { rows: product_rows() })),
+        ("products-empty", server.products_page(frame(.Products), server.ProductsPage { rows: [] })),
+        ("products-hostile", server.products_page(frame(.Products), server.ProductsPage { rows: [server.ProductRow { id: HOSTILE, name: HOSTILE, licenses: 18_446_744_073_709_551_615, created: HOSTILE }, server.ProductRow { id: "p9", name: LONG_NAME, licenses: 1, created: "2026-12-01" }] })),
+        ("new-product", server.new_product_page(frame(.Products), server.NewProductPage {})),
+        ("new-product-problem", server.new_product_page(said(.Products, "", "There already is a product called Inkwell."), server.NewProductPage { name: "Inkwell" })),
+        ("product", server.product_page(said(.Products, "The product was created. Next, add its trust file to your app.", ""), server.ProductPage { id: "p1", name: "Inkwell", created: "2026-03-09", licenses: 8412, trust_file: TRUST, server_address: "https://licenses.example.com" })),
+        ("product-hostile", server.product_page(frame(.Products), server.ProductPage { id: HOSTILE, name: "$HOSTILE $LONG_NAME", created: HOSTILE, licenses: 0, trust_file: "</pre>$HOSTILE", server_address: "https://$LONG_EMAIL/$HOSTILE" })),
+        ("activity", server.activity_page(frame(.Activity), server.ActivityPage { events: events(40, true), page: 2, pages: 250 })),
+        ("activity-empty", server.activity_page(frame(.Activity), server.ActivityPage { events: [] })),
+        ("activity-hostile", server.activity_page(frame(.Activity), server.ActivityPage { events: [server.EventRow { at: HOSTILE, text: HOSTILE, license_id: HOSTILE, license_name: HOSTILE }, server.EventRow { at: "2026-12-24 09:12 UTC", text: "Activated on $LONG_NAME $LONG_EMAIL", license_id: "L-7", license_name: LONG_NAME }, server.EventRow { at: "2026-12-24 09:10 UTC", text: "Logged in" }] })),
+        ("settings", server.settings_page(frame(.Settings), server.SettingsPage { tokens: tokens(), version: "0.2.0" })),
+        ("settings-new-token", server.settings_page(said(.Settings, "The token Store was created.", ""), server.SettingsPage { tokens: tokens(), new_token: "blt_9fK2mQ7xR4vT8nW3pL6sY1zC5bH0dJ", version: "0.2.0" })),
+        ("settings-empty", server.settings_page(frame(.Settings), server.SettingsPage { tokens: [], version: "0.2.0" })),
+        ("settings-hostile", server.settings_page(said(.Settings, "", HOSTILE), server.SettingsPage { tokens: [server.TokenRow { id: HOSTILE, name: HOSTILE, created: HOSTILE, last_used: HOSTILE }, server.TokenRow { id: "t2", name: LONG_NAME, created: "2026-12-01", last_used: "" }], new_token: "$HOSTILE$LONG_EMAIL$LONG_EMAIL", version: HOSTILE })),
+        ("login", server.login_page(server.LoginPage { form_token: "tok" })),
+        ("login-problem", server.login_page(server.LoginPage { form_token: "tok", problem: "That password isn’t right. Try again." })),
+        ("login-hostile", server.login_page(server.LoginPage { form_token: HOSTILE, problem: HOSTILE })),
+        ("message-404", server.message_page("Nothing here", "This page doesn’t exist, or the license or product it showed was removed.")),
+        ("message-403", server.message_page("This form is out of date", "The page was open for too long, or it was sent from somewhere else. Go back, reload it and try again.")),
+        ("message-500", server.message_page("Something went wrong", "It is our fault, not yours. Nothing was changed. Try again in a moment.")),
+        ("message-hostile", server.message_page(HOSTILE, "$HOSTILE $LONG_EMAIL")),
+    ]
+}
+
+fn products() -> Vec<server.ProductChoice> {
+    [server.ProductChoice { id: "p1", name: "Inkwell" }, server.ProductChoice { id: "p2", name: "Tally" }, server.ProductChoice { id: "p3", name: "Northlight Pro" }]
+}
+
+fn hostile_products() -> Vec<server.ProductChoice> {
+    [server.ProductChoice { id: HOSTILE, name: HOSTILE }, server.ProductChoice { id: "p2", name: LONG_NAME }]
+}
+
+fn product_rows() -> Vec<server.ProductRow> {
+    [
+        server.ProductRow { id: "p1", name: "Inkwell", licenses: 8412, created: "2025-03-09" },
+        server.ProductRow { id: "p2", name: "Tally", licenses: 1561, created: "2025-11-20" },
+        server.ProductRow { id: "p3", name: "Northlight Pro", licenses: 27, created: "2026-10-02" },
+    ]
+}
+
+fn licenses(n: u64, products: Vec<server.ProductChoice>) -> server.LicensesPage {
+    server.LicensesPage { products: products.clone(), rows: rows(n), total: 10_000, page: 3, pages: 200, active: 8412, ends_soon: 37, devices: 11_208 }
+}
+
+const NAMES: [str; 10] = ["Ada Lovelace", "Grace Hopper", "Studio Halden AB", "Katherine Johnson", "Margaret Hamilton", "Radia Perlman", "Okafor & Lindqvist Architects", "Barbara Liskov", "Frances Allen", LONG_NAME]
+const EMAILS: [str; 10] = ["ada@example.com", "grace@navy.example", "licenses@halden.example", "katherine@example.org", "margaret@apollo.example", "radia@example.net", "it@okafor-lindqvist.example", "barbara@example.edu", "fran@example.com", LONG_EMAIL]
+const PRODUCTS: [str; 3] = ["Inkwell", "Tally", "Northlight Pro"]
+
+fn rows(n: u64) -> Vec<server.LicenseRow> {
+    let out: Vec<server.LicenseRow> = []
+    for i in 0..n {
+        let standing: server.Standing = if i % 11 == 4 { .Suspended } else if i % 7 == 2 { .EndsSoon } else if i % 9 == 5 { .Ended } else { .Active }
+        let last_day = match standing {
+            .EndsSoon => "2027-01-${10 + i % 18}"
+            .Ended => "2026-11-${10 + i % 18}"
+            .Active | .Suspended => if i % 4 == 3 { "" } else { "2027-${10 + i % 3}-${10 + i % 18}" }
+        }
+        out.push(server.LicenseRow { id: "L-$i", name: NAMES[i % 10].clone(), email: EMAILS[i % 10].clone(), product: PRODUCTS[i % 3].clone(), standing, devices: i % 4, max_devices: 1 + i % 5, last_day })
+    }
+    out
+}
+
+fn hostile_rows() -> Vec<server.LicenseRow> {
+    [
+        server.LicenseRow { id: HOSTILE, name: HOSTILE, email: HOSTILE, product: HOSTILE, standing: .Active, devices: 18_446_744_073_709_551_615, max_devices: 18_446_744_073_709_551_615, last_day: HOSTILE },
+        server.LicenseRow { id: "L-2", name: LONG_NAME, email: LONG_EMAIL, product: LONG_NAME, standing: .Suspended, devices: 40, max_devices: 40, last_day: "" },
+    ]
+}
+
+fn license(standing: server.Standing, macs: u64) -> server.LicensePage {
+    server.LicensePage {
+        id: "L-42"
+        key: KEY
+        product: "Inkwell"
+        standing
+        created: "2026-03-09"
+        name: "Ada Lovelace"
+        email: "ada@example.com"
+        max_devices: "3"
+        last_day: "2027-01-09"
+        check_in_days: "30"
+        features: "pro, export"
+        note: "Order 10482. Asked for an invoice by post."
+        devices: devices(macs)
+        events: events(6, false)
+    }
+}
+
+const MACS: [str; 4] = ["Studio Mac", "Ada’s MacBook Air", "", "Lab Mac"]
+
+fn devices(n: u64) -> Vec<server.DeviceRow> {
+    let out: Vec<server.DeviceRow> = []
+    for i in 0..n {
+        let offline = i % 4 == 3
+        out.push(server.DeviceRow { mac: "$MAC$i", label: MACS[i % 4].clone(), activated: "2026-${10 + i % 3}-${10 + i % 18}", last_seen: if offline || i % 4 == 2 { "" } else { "2026-12-${10 + i % 14}" }, offline })
+    }
+    out
+}
+
+const HAPPENED: [str; 6] = ["Checked in from Studio Mac", "Last day moved to 2027-01-09", "Activated on Ada’s MacBook Air", "Offline license created for Lab Mac", "Activated on Studio Mac", "Created"]
+
+fn events(n: u64, with_license: bool) -> Vec<server.EventRow> {
+    let out: Vec<server.EventRow> = []
+    for i in 0..n {
+        let at = "2026-12-${24 - i % 20} ${23 - i % 14}:${59 - i * 7 % 50} UTC"
+        if with_license {
+            out.push(server.EventRow { at, text: HAPPENED[i % 6].clone(), license_id: "L-$i", license_name: NAMES[i % 10].clone() })
+        } else {
+            out.push(server.EventRow { at, text: HAPPENED[(i + 6 - n % 6) % 6].clone() })
+        }
+    }
+    out
+}
+
+fn hostile_license() -> server.LicensePage {
+    server.LicensePage {
+        id: HOSTILE
+        key: "$HOSTILE-$LONG_EMAIL"
+        product: HOSTILE
+        standing: .Suspended
+        created: HOSTILE
+        name: HOSTILE
+        email: HOSTILE
+        max_devices: HOSTILE
+        last_day: HOSTILE
+        check_in_days: HOSTILE
+        features: HOSTILE
+        note: "</textarea>$HOSTILE"
+        devices: [
+            server.DeviceRow { mac: HOSTILE, label: HOSTILE, activated: HOSTILE, last_seen: HOSTILE, offline: false },
+            server.DeviceRow { mac: "é", label: LONG_NAME, activated: "2026-12-01", last_seen: "", offline: true },
+            server.DeviceRow { mac: "ééééééééééééé", label: "", activated: "", last_seen: "", offline: false },
+        ]
+        events: [server.EventRow { at: HOSTILE, text: HOSTILE }, server.EventRow { at: "2026-12-24 09:12 UTC", text: "Activated on $LONG_NAME" }]
+        offline_license: "</textarea>$HOSTILE"
+    }
+}
+
+fn tokens() -> Vec<server.TokenRow> {
+    [
+        server.TokenRow { id: "t1", name: "Store", created: "2026-03-09", last_used: "2026-12-24" },
+        server.TokenRow { id: "t2", name: "Support desk script", created: "2026-08-17", last_used: "2026-12-02" },
+        server.TokenRow { id: "t3", name: "Old checkout", created: "2025-01-30", last_used: "" },
+    ]
+}

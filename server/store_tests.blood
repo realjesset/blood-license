@@ -1,0 +1,241 @@
+namespace server
+
+const NOW: i64 = 1_800_000_000
+
+/// A clock that says what the test wants.
+priv layer At(seconds: i64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: seconds * 1_000_000_000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+priv fn mac() -> str needs { license.Crypto } fails { license.CryptoFailed } { license.code_of(license.public_half(license.Crypto.new_key()?)) }
+
+/// As someone would type it.
+priv fn ask(r: Record, m: str) -> Activation { Activation { product: r.product.clone(), key: shown_key(r.key).replace("-", " "), mac: m.clone(), label: "Mac" } }
+
+priv fn in_days(n: i64) -> str { license.day_text(NOW / DAY + n) }
+
+priv fn hit(q: str, s: Option<Standing>) -> Vec<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } { [r.id.clone() for r in find(q, "", s, 1)?.rows] }
+
+/// Why it was refused, or empty.
+priv fn code(a: Activation) -> str needs { license.Crypto, sql.Db, std.sys.Clock } {
+    try { let _ = activate(a)?; "" } catch {
+        Denied { code, .. } => code
+        license.CryptoFailed { what } => what
+        e => std.text.show(e)
+    }
+}
+
+priv fn read_back(text: str) -> license.License needs { license.Crypto, sql.Db } fails { Denied, sql.Error, NotFound } {
+    let p = product("my-app")?
+    let .Some(l) = license.read(text, license.public_half(secret(p.signing))) else { fail NotFound {} }
+    l
+}
+
+test "activating takes a place, coming back doesn't, and removing frees it" {
+    provide { license.Security, std.sys.Random.Live, sql.sqlite.Memory, At(NOW) } { provide { license.Crypto.System } {
+        sql.migrate(migrations())?
+        let p = add_product("My App!")?
+        assert p == "my-app"
+        let id = add_license(Draft { product: p.clone(), name: "Åsa", max_devices: "2", last_day: "2030-01-01", features: " pro ,, video" })?
+        let r = record(id)?
+        let macs = [mac()?, mac()?, mac()?]
+
+        let first = read_back(activate(ask(r, macs[0]))?)?
+        // Works for thirty days without the server, although the license lasts longer.
+        assert first.mac == macs[0] && first.id == id && first.check_in && first.last_day == .Some(NOW / DAY + 30)
+        // In the same second, and still told apart.
+        assert read_back(activate(ask(r, macs[0]))?)?.serial > first.serial
+        assert first.features == ["pro", "video"] && first.has("pro") && !first.has("PRO")
+        assert code(ask(r, macs[1])) == "" && code(ask(r, macs[0])) == ""
+        assert code(ask(r, macs[2])) == "too_many_devices"
+        assert devices(id)?.len() == 2
+        deactivate(ask(r, macs[0]))?
+        assert code(ask(r, macs[2])) == ""
+        assert code(ask(r, macs[0])) == "too_many_devices"
+    } }
+}
+
+test "one place isn't enough for any number of Macs" {
+    provide { license.Security, std.sys.Random.Live, sql.sqlite.Memory, At(NOW) } { provide { license.Crypto.System } {
+        sql.migrate(migrations())?
+        let p = add_product("My App")?
+        let r = record(add_license(Draft { product: p.clone(), name: "A" })?)?
+        let forever = record(add_license(Draft { product: p, name: "B", check_in_days: "" })?)?
+        for _ in 0..1 + MOVES {
+            for l in [r.clone(), forever.clone()] {
+                let a = ask(l, mac()?)
+                assert code(a) == ""
+                deactivate(a)?
+                // The answer got lost, so the app asks again.
+                deactivate(a)?
+            }
+        }
+        assert code(ask(r, mac()?)) == "too_many_moves"
+        // A Mac that goes on for a year counts for a year.
+        change_license(forever.id, Draft { name: "B", check_in_days: "365" })?
+        assert provide { At(NOW + 300 * DAY) } { code(ask(forever, mac()?)) } == "too_many_moves"
+        assert provide { At(NOW + 368 * DAY) } { code(ask(forever, mac()?)) } == ""
+        deactivate(ask(forever, devices(forever.id)?[0].mac))?
+        change_license(forever.id, Draft { name: "B", check_in_days: "" })?
+        // The seller still can.
+        let _ = activate_offline(r.id, mac()?, "Studio")?
+        provide { At(NOW + 33 * DAY) } {
+            assert code(ask(forever, mac()?)) == "too_many_moves"
+            assert code(ask(r, mac()?)) == "too_many_devices"
+            remove_device(r.id, devices(r.id)?[0].mac)?
+            assert code(ask(r, mac()?)) == ""
+        }
+    } }
+}
+
+test "a Mac that was removed can't come back by itself" {
+    provide { license.Security, std.sys.Random.Live, sql.sqlite.Memory, At(NOW) } { provide { license.Crypto.System } {
+        sql.migrate(migrations())?
+        let r = record(add_license(Draft { product: add_product("My App")?, name: "A", max_devices: "2" })?)?
+        let a = ask(r, mac()?)
+        let check_in = Activation { check_in: true, ..a.clone() }
+        assert code(check_in) == "removed" && devices(r.id)?.is_empty()
+        assert code(a) == "" && code(check_in) == ""
+        let before = read_back(activate(a)?)?.serial
+        remove_device(r.id, a.mac)?
+        assert code(check_in) == "removed"
+        // The Mac remembers the highest number it saw, also when this clock was ahead then.
+        assert provide { At(NOW - 40 * DAY) } { read_back(activate(a)?)? }.serial > before
+        remove_device(r.id, a.mac)?
+        assert code(a) == "" && code(ask(r, mac()?)) == ""
+        // Fewer places than Macs can't be.
+        let refused = try { change_license(r.id, Draft { name: "A" })?; false } catch { Denied { code, .. } => code == "bad_max_devices", _ => ? }
+        assert refused && record(r.id)?.max_devices == 2
+    } }
+}
+
+test "a sale that is reported twice makes one license" {
+    provide { license.Security, std.sys.Random.Live, sql.sqlite.Memory, At(NOW) } { provide { license.Crypto.System } {
+        sql.migrate(migrations())?
+        let p = add_product("My App")?
+        assert add_product("New")? == "new-app"
+        let sale = Draft { product: p.clone(), name: "A", reference: "order-1" }
+        let first = add_license(sale)?
+        assert add_license(sale)? == first
+        assert add_license(Draft { product: "new-app", ..sale.clone() })? != first
+        assert add_license(Draft { product: p.clone(), name: "A" })? != add_license(Draft { product: p.clone(), name: "A" })?
+        assert find("", p, .None, 1)?.total == 3
+    } }
+}
+
+test "Macs that were revoked before stay revoked" {
+    provide { std.sys.Host, license.Security, sql.sqlite.Memory } { provide { license.Crypto.System, At(NOW) } {
+        sql.migrate(migrations())?
+        let dir = std.r#test.TempDir.with_prefix("server")?
+        defer std.r#test.TempDir.close(move dir)?
+        let good = license.encoded(license.Crypto.new_key()?)
+        let bad = mac()?
+        let l = license.License { id: "x", name: "A", issued: 0, serial: 1, mac: bad.clone(), unlock: "" }
+        std.sys.Fs.write_atomic(std.path.join(dir.path(), "keys.json"), std.bytes.of_str(std.json.encode(KeysFile { signing: good.clone(), content: good.clone() })))?
+        let early: Option<str> = try import_product("App", dir.path())
+        assert early is .None
+        std.sys.Fs.write_atomic(std.path.join(dir.path(), "licenses.json"), std.bytes.of_str(std.json.encode(LedgerFile { entries: [LedgerEntry { license: l.clone(), text: l.to_text(secret(good))?, revoked: true }] })))?
+        let id = import_product("App", dir.path())?
+        assert trust_file(product(id)?, "app")?.contains("REVOKED: [str; 1] = [\"$bad\"]")
+        let r = record(add_license(Draft { product: id, name: "A" })?)?
+        assert code(ask(r, bad)) == "suspended"
+        // A list that says something else than what was signed.
+        std.sys.Fs.write_atomic(std.path.join(dir.path(), "licenses.json"), std.bytes.of_str(std.json.encode(LedgerFile { entries: [LedgerEntry { license: license.License { mac: mac()?, ..l.clone() }, text: l.to_text(secret(good))?, revoked: true }] })))?
+        let changed: Option<str> = try import_product("Third", dir.path())
+        assert changed is .None
+        // The right length isn't enough.
+        std.sys.Fs.write_atomic(std.path.join(dir.path(), "keys.json"), std.bytes.of_str(std.json.encode(KeysFile { signing: license.encoded([7u8; 97]), content: good.clone() })))?
+        let damaged: Option<str> = try import_product("Other", dir.path())
+        assert damaged is .None
+    } }
+}
+
+test "what isn't allowed is refused" {
+    provide { license.Security, std.sys.Random.Live, sql.sqlite.Memory, At(NOW) } { provide { license.Crypto.System } {
+        sql.migrate(migrations())?
+        let p = add_product("My App")?
+        let other = add_product("Other")?
+        let id = add_license(Draft { product: p.clone(), name: "A" })?
+        let r = record(id)?
+        let m = mac()?
+        let good = Activation { product: p.clone(), key: r.key.clone(), mac: m.clone(), label: "" }
+        assert code(Activation { key: "WRONG", ..good.clone() }) == "unknown_key"
+        assert code(Activation { key: "", ..good.clone() }) == "unknown_key"
+        assert code(Activation { product: other.clone(), ..good.clone() }) == "unknown_key"
+        assert code(Activation { mac: "MAC-abc", ..good.clone() }) == "bad_mac"
+        assert devices(id)?.is_empty()
+
+        suspend(id, true)?
+        assert code(good) == "suspended"
+        assert trust_file(product(p)?, "app")?.contains("REVOKED: [str; 1] = [\"$id\"]")
+        suspend(id, false)?
+        assert code(good) == ""
+        change_license(id, Draft { name: "A", last_day: "2020-01-01" })?
+        assert code(good) == "ended"
+    } }
+}
+
+test "a license made by hand has no check-ins, and one that ends first says so" {
+    provide { license.Security, std.sys.Random.Live, sql.sqlite.Memory, At(NOW) } { provide { license.Crypto.System } {
+        sql.migrate(migrations())?
+        let p = add_product("My App")?
+        let id = add_license(Draft { product: p, name: "A" })?
+        let l = read_back(activate_offline(id, mac()?, "Studio")?)?
+        assert !l.check_in && l.last_day is .None
+        assert devices(id)?[0].offline
+        let gives_away = ask(record(id)?, devices(id)?[0].mac)
+        let refused = try { deactivate(gives_away)?; false } catch { Denied { code, .. } => code == "offline_device", _ => ? }
+        assert refused && devices(id)?.len() == 1
+        // Nor by using the key on that Mac first.
+        assert code(gives_away) == "" && devices(id)?[0].offline
+
+        let soon = NOW / DAY + 3
+        change_license(id, Draft { name: "A", max_devices: "9", last_day: license.day_text(soon) })?
+        let r = record(id)?
+        let ends = read_back(activate(Activation { product: "my-app", key: r.key.clone(), mac: mac()? })?)?
+        assert !ends.check_in && ends.last_day == .Some(soon)
+    } }
+}
+
+test "licenses are found by what is known about them" {
+    provide { license.Security, std.sys.Random.Live, sql.sqlite.Memory, At(NOW) } { provide { license.Crypto.System } {
+        sql.migrate(migrations())?
+        let p = add_product("My App")?
+        let a = add_license(Draft { product: p.clone(), name: "100% Studio", email: "a@example.com" })?
+        let b = add_license(Draft { product: p.clone(), name: "Under_score", last_day: in_days(5) })?
+        let c = add_license(Draft { product: p.clone(), name: "Gone", last_day: in_days(-5) })?
+        let d = add_license(Draft { product: p.clone(), name: "Bad" })?
+        suspend(d, true)?
+        assert hit("100%", .None)? == [a.clone()] && hit("%", .None)? == [a.clone()] && hit("r_s", .None)? == [b.clone()]
+        assert hit("A@EXAMPLE", .None)? == [a.clone()]
+        assert hit(shown_key(record(c)?.key), .None)? == [c.clone()]
+        assert hit("' OR 1=1 --", .None)?.is_empty()
+        for s in [(Standing.Active, a), (.EndsSoon, b), (.Ended, c), (.Suspended, d)] {
+            assert hit("", .Some(s.0))? == [s.1.clone()] && count_standing(s.0)? == 1
+            assert standing_of(record(s.1)?, NOW) == s.0
+        }
+        assert find("", "nothing", .None, 1)?.total == 0
+    } }
+}
+
+test "a password opens one session, and a new one ends it" {
+    provide { license.Security, std.sys.Random.Live, sql.sqlite.Memory, At(NOW) } { provide { license.Crypto.System } {
+        sql.migrate(migrations())?
+        assert log_in("")? is .None
+        let password = new_password()?
+        assert log_in("wrong")? is .None
+        let .Some(s) = log_in(password)? else { fail NotFound {} }
+        assert is_logged_in(s)? && !is_logged_in("")? && !is_logged_in("x")?
+        assert provide { At(NOW + 8 * DAY) } { !is_logged_in(s)? }
+        let _ = new_password()?
+        assert !is_logged_in(s)? && log_in(password)? is .None
+
+        let t = add_token("CI")?
+        assert is_token(t)? && !is_token("blt_x")?
+        remove_token(tokens()?[0].id)?
+        assert !is_token(t)?
+    } }
+}

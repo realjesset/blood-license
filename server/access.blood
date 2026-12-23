@@ -1,0 +1,81 @@
+/// Who may use the server. The password, the sessions and the API tokens are all long random texts
+/// that the server made itself, so guessing them is hopeless and a plain hash is enough to store.
+namespace server
+
+const SESSION_S: i64 = 7 * DAY
+const COOKIE: str = "session"
+
+fn hash(text: str) -> str needs { license.Crypto } fails { license.CryptoFailed } { license.encoded(license.Crypto.hash(std.bytes.of_str(text))?) }
+
+/// Makes a new password for the web page, and ends every session with the old one.
+pub fn new_password() -> str needs { license.Crypto, sql.Db, std.sys.Random } fails { Denied, license.CryptoFailed, sql.Error } {
+    let password = shown_key(random_text(30)?)
+    let h = hash(tidy_key(password))?
+    sql.tx_write(|mut tx: sql.Tx| -> () { provide { sql.InTx(tx.id()) } {
+        let _ = sql"INSERT INTO settings(name, value) VALUES('password', $h) ON CONFLICT(name) DO UPDATE SET value = $h".exec()?
+        log_out_everywhere()?
+    } })?
+    password
+}
+
+pub fn has_password() -> bool needs { sql.Db } fails { sql.Error } { sql"SELECT count(*) FROM settings WHERE name = 'password'".scalar<i64>()? > 0 }
+
+/// The secret of a new session, or `.None` if the password is wrong.
+pub fn log_in(password: str) -> Option<str> needs { license.Crypto, sql.Db, std.sys.Clock, std.sys.Random } fails { Denied, license.CryptoFailed, sql.Error } {
+    let given = hash(tidy_key(password))?
+    let secret = random_text(40)?
+    let h = hash(secret)?
+    let now = now_s()
+    // Together, so that no session with an old password can outlive it.
+    let right = sql.tx_write(|mut tx: sql.Tx| -> bool { provide { sql.InTx(tx.id()) } {
+        let .Some(stored) = sql"SELECT value FROM settings WHERE name = 'password'".scalar_opt<str>()? else { return false }
+        if !std.crypto.ct_eq(std.bytes.of_str(given), std.bytes.of_str(stored)) { return false }
+        let _ = sql"DELETE FROM sessions WHERE ends <= $now".exec()?
+        let _ = sql"INSERT INTO sessions(hash, ends) VALUES($h, ${now + SESSION_S})".exec()?
+        true
+    } })?
+    if right { .Some(move secret) } else { .None }
+}
+
+pub fn is_logged_in(secret: str) -> bool needs { license.Crypto, sql.Db, std.sys.Clock } fails { license.CryptoFailed, sql.Error } {
+    if secret.is_empty() { return false }
+    let h = hash(secret)?
+    let now = now_s()
+    sql"SELECT count(*) FROM sessions WHERE hash = $h AND ends > $now".scalar<i64>()? > 0
+}
+
+pub fn log_out(secret: str) needs { license.Crypto, sql.Db } fails { license.CryptoFailed, sql.Error } {
+    let h = hash(secret)?
+    let _ = sql"DELETE FROM sessions WHERE hash = $h".exec()?
+}
+
+pub fn log_out_everywhere() needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM sessions".exec()? }
+
+/// What every form of a session has to send back. Another website can't know it.
+pub fn form_token(secret: str) -> str needs { license.Crypto } fails { license.CryptoFailed } { hash("form $secret")? }
+
+// --- API tokens ---
+
+/// The token itself is only ever known here.
+pub fn add_token(name: str) -> str needs { license.Crypto, sql.Db, std.sys.Clock, std.sys.Random } fails { Denied, license.CryptoFailed, sql.Error } {
+    let title = name.trim()
+    if title.is_empty() || title.len() > 100 { fail denied(422, "bad_name", "Give the token a name of at most 100 characters, such as what uses it.") }
+    let token = "blt_${random_text(40)?}"
+    let h = hash(token)?
+    let id = random_text(8)?
+    let now = now_s()
+    let _ = sql"INSERT INTO tokens(id, name, hash, created) VALUES($id, $title, $h, $now)".exec()?
+    token
+}
+
+pub fn tokens() -> Vec<Token> needs { sql.Db } fails { sql.Error } { sql"SELECT id, name, created, last_used FROM tokens ORDER BY created, id".query_as<Token>()? }
+
+pub fn remove_token(id: str) needs { sql.Db } fails { sql.Error } { let _ = sql"DELETE FROM tokens WHERE id = $id".exec()? }
+
+pub fn is_token(token: str) -> bool needs { license.Crypto, sql.Db, std.sys.Clock } fails { license.CryptoFailed, sql.Error } {
+    // Strangers needn't get as far as the database.
+    if !token.starts_with("blt_") { return false }
+    let h = hash(token)?
+    let now = now_s()
+    sql"UPDATE tokens SET last_used = $now WHERE hash = $h".exec()? > 0
+}

@@ -136,12 +136,10 @@ fn Desk.judge_text(d: Desk, text: str) -> (State, Option<Note>) needs { Crypto, 
     let old = k.times
     let newer = l.serial > old.serial
     let seen = if newer { l.issued } else { old.seen }
+    let last_day = l.last_day
     let serial = std.num.max(l.serial, old.serial)
     let clock = now_s()
-    // A clock that isn't really behind is believed. It may just have been put right, and that jump
-    // isn't time that passed.
-    let passed = if newer || clock >= seen - CLOCKS_DIFFER { 0 } else { std.num.max(clock - old.clock, 0) }
-    let now = std.num.max(clock, seen + passed)
+    let now = if newer { std.num.max(clock, seen) } else { reached(clock, old) }
     // Made on a clock that was far ahead, and since replaced. Its last day is as wrong as that clock.
     if !newer && l.issued > now + CLOCKS_DIFFER && l.last_day is .Some(day) { return (.Expired(day), .None) }
     let state = judge(move l, code_of(k.public), now, d.trust.revoked)
@@ -155,9 +153,28 @@ fn Desk.judge_text(d: Desk, text: str) -> (State, Option<Note>) needs { Crypto, 
         // again. But a new license that looks ended may only mean that this clock is ahead. Noting
         // that would use up the way out.
         .Expired(day) => !newer && !is_over(day, seen)
+        .CheckInDue => !newer && last_day is .Some(day) && !is_over(day, seen)
         _ => false
     }
     (move state, if worth_noting { .Some(Note { key: encoded(k.handle), times: Times { serial, seen: now, clock } }) } else { .None })
+}
+
+/// What time it is at least, for a Mac that noted `old` and whose clock may since have been set back.
+fn reached(clock: i64, old: Times) -> i64 {
+    // A clock that isn't really behind is believed. It may just have been put right, and that jump
+    // isn't time that passed.
+    let passed = if clock >= old.seen - CLOCKS_DIFFER { 0 } else { std.num.max(clock - old.clock, 0) }
+    std.num.max(clock, old.seen + passed)
+}
+
+/// How many days this Mac's license has left, by the same time that ends it. `.None` if it never
+/// ends or there is none.
+pub fn Desk.days_left(d: Desk) -> Option<i64> needs { Crypto, std.sys.Clock, std.sys.Fs } {
+    let .Valid(l) = d.check() else { return .None }
+    let .Some(day) = l.last_day else { return .None }
+    let .Some(k) = d.key() else { return .None }
+    // The last day goes on until it is over everywhere.
+    .Some(std.num.max(day - reached(now_s(), k.times) / DAY, 0))
 }
 
 /// Another program of the app may have made a new key or noted a later time in the meantime.
@@ -192,6 +209,14 @@ fn Desk.mac_file(d: Desk) -> Option<MacFile> needs { std.sys.Fs } fails { std.sy
         std.json.Bad { .. } => .None
     }
 }
+
+/// Takes the license away, such as when the user moves it to another Mac.
+pub fn Desk.remove_license(d: Desk) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(d.path(LICENSE_FILE))? { std.sys.Fs.remove(d.path(LICENSE_FILE))? }
+}
+
+/// Where a file called `name` goes that belongs with the license.
+pub fn Desk.file(d: Desk, name: str) -> str { d.path(name) }
 
 fn Desk.path(d: Desk, name: str) -> str { std.path.join(d.data_dir, name) }
 

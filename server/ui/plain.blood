@@ -1,0 +1,21 @@
+/// The pages without the bar at the top.
+namespace server
+
+pub fn login_page(p: LoginPage) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    card_start(mut b, "Log in")
+    flash(mut b, "problem", "alert", p.problem)
+    b.raw("<form method=\"post\" action=\"/login\" class=\"form\">")
+    hidden(mut b, "form_token", p.form_token)
+    b.raw("<div class=\"field\"><label for=\"password\">Password</label><input id=\"password\" name=\"password\" type=\"password\" required autofocus autocomplete=\"current-password\"></div><button class=\"button primary\">Log in</button></form></main></body></html>")
+    b.finish()
+}
+
+pub fn message_page(title: str, text: str) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    card_start(mut b, title)
+    b.raw("<p>")
+    b.text(text)
+    b.raw("</p><a class=\"button\" href=\"/licenses\">Go to licenses</a></main></body></html>")
+    b.finish()
+}

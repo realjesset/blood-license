@@ -1,0 +1,12 @@
+.git
+.blood
+build
+
+# Never into an image or Git: backups, databases and keys
+**/backup*
+**/blood-license-backup*
+**/*.db
+**/*.db-*
+**/.env
+**/keys.json
+**/licenses.json

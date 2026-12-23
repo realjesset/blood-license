@@ -1,0 +1,96 @@
+/// The API. Everything is JSON. What goes wrong comes back as
+/// `{"code": "too_many_devices", "message": "…"}`, with the message in words for a person.
+namespace server
+
+@derive(std.Json) struct Activated { license: str }
+@derive(std.Json) struct Done { ok: bool = true }
+
+@derive(std.Json)
+struct LicenseJson {
+    id: str
+    key: str
+    product: str
+    name: str
+    email: str
+    note: str
+    features: Vec<str>
+    max_devices: i64
+    /// A date, or empty if it never ends.
+    last_day: str
+    check_in_days: Option<i64>
+    suspended: bool
+    reference: str
+    device_count: u64
+    /// Only with a single license. A list would get too long.
+    devices: Option<Vec<DeviceJson>>
+}
+
+@derive(std.Json) struct DeviceJson { mac: str, label: str, last_seen: i64, offline: bool }
+@derive(std.Json) struct ListJson { licenses: Vec<LicenseJson>, total: u64, page: u64, pages: u64 }
+
+/// For making a license. Leave out what should be as usual.
+@derive(std.Json)
+struct NewJson {
+    product: str
+    name: str
+    email: str = ""
+    note: str = ""
+    features: Vec<str> = []
+    max_devices: i64 = 1
+    last_day: str = ""
+    /// 0 for never.
+    check_in_days: i64 = 30
+    /// Such as the number of the order. The same one again gives the same license.
+    reference: str = ""
+}
+
+fn api(req: http.Request, path: str) -> http.Response needs { license.Crypto, sql.Db, std.sys.Clock, std.sys.Random } fails { Denied, license.CryptoFailed, sql.Error } {
+    match path {
+        "/v1/activate" => return http.Response.json(200, Activated { license: activate(read_json<Activation>(req)?)? })
+        "/v1/deactivate" => {
+            deactivate(read_json<Activation>(req)?)?
+            return http.Response.json(200, Done {})
+        }
+        _ => {}
+    }
+    // Everything else is for the seller.
+    if !is_token(req.bearer() ?? "")? { fail denied(401, "bad_token", "Send a token from the settings page as: Authorization: Bearer …") }
+    let id = req.param(0) ?? ""
+    match path {
+        "/v1/licenses" => {
+            if req.method() is .Post {
+                let n = read_json<NewJson>(req)?
+                for f in n.features { if f.contains(",") { fail denied(422, "bad_features", "A feature can't have a comma in it.") } }
+                let made = add_license(Draft { reference: n.reference, product: n.product, name: n.name, email: n.email, note: n.note, features: std.text.join(n.features, ","), max_devices: "${n.max_devices}", last_day: n.last_day, check_in_days: if n.check_in_days == 0 { "" } else { "${n.check_in_days}" } })?
+                return http.Response.json(201, license_json(record(made)?, true)?)
+            }
+            let form = http.Form.parse(std.text.from_utf8_lossy(req.query()))
+            let page = std.num.clamp(std.num.parse_u64(value(form, "page")) ?? 1, 1, 1_000_000)
+            let found = find(value(form, "q"), value(form, "product"), .None, page)?
+            http.Response.json(200, ListJson { licenses: [license_json(r, false)? for r in found.rows], total: found.total, page, pages: pages(found.total) })
+        }
+        "/v1/licenses/{id}/suspend" => {
+            suspend(id, true)?
+            http.Response.json(200, license_json(record(id)?, true)?)
+        }
+        "/v1/licenses/{id}/allow" => {
+            suspend(id, false)?
+            http.Response.json(200, license_json(record(id)?, true)?)
+        }
+        _ => http.Response.json(200, license_json(record(id)?, true)?)
+    }
+}
+
+fn read_json<T: std.Json>(req: http.Request) -> T fails { Denied } {
+    try { std.json.decode<T>(std.text.from_utf8_slice(req.body_bytes())?)? } catch {
+        std.Malformed { .. } | std.json.Bad { .. } => fail denied(400, "bad_json", "The request isn't the JSON that this address needs.")
+    }
+}
+
+fn license_json(r: Record, with_devices: bool) -> LicenseJson needs { sql.Db } fails { sql.Error } {
+    LicenseJson {
+        id: r.id.clone(), key: shown_key(r.key), product: r.product.clone(), name: r.name.clone(), email: r.email.clone(), note: r.note.clone(), features: features_of(r)
+        max_devices: r.max_devices, last_day: last_day_text(r), check_in_days: r.check_in_days, suspended: r.suspended, reference: r.reference.clone(), device_count: count_devices(.Some(r.id.clone()))?
+        devices: if with_devices { .Some([DeviceJson { mac: d.mac.clone(), label: d.label.clone(), last_seen: d.last_seen, offline: d.offline } for d in devices(r.id)?]) } else { .None }
+    }
+}

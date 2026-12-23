@@ -2,10 +2,14 @@
 // Blood doesn't let a package that is fetched from Git follow pointers.
 //
 // Calls with an `out` return how many bytes they wrote to it, or -1 if they failed or it didn't fit.
+#include <CommonCrypto/CommonDigest.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
 #include <stdint.h>
 #include <string.h>
+
+// So that `strip` can take the names out of an app. They would show where its checks are.
+#pragma GCC visibility push(hidden)
 
 // Where the Secure Enclave's handle is kept among a key's attributes. Apple hasn't documented it.
 #define HANDLE CFSTR("toid")
@@ -160,6 +164,12 @@ int32_t blood_license_verify(const uint8_t *public, size_t public_len, const uin
     drop(m);
     CFRelease(k);
     return ok;
+}
+
+int64_t blood_license_hash(const uint8_t *bytes, size_t len, uint8_t *out, size_t room) {
+    if (room < CC_SHA256_DIGEST_LENGTH || len > UINT32_MAX) return -1;
+    CC_SHA256(bytes, (CC_LONG)len, out);
+    return CC_SHA256_DIGEST_LENGTH;
 }
 
 int64_t blood_license_seal(const uint8_t *public, size_t public_len, const uint8_t *plain, size_t plain_len,

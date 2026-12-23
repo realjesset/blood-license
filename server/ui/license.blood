@@ -1,0 +1,168 @@
+/// One license: its key, what it allows, the Macs that use it and what happened to it.
+namespace server
+
+pub fn license_page(f: Frame, p: LicensePage) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    page_start(mut b, f, p.name)
+    heading_start(mut b, "/licenses", "Licenses", p.name)
+    b.raw("<p class=\"meta\"><span>")
+    standing_mark(mut b, p.standing)
+    b.raw("</span><span>")
+    b.text(p.product)
+    b.raw("</span><span>Created ")
+    b.text(p.created)
+    b.raw("</span></p>$HEADING_END<div class=\"split\"><div class=\"stack\">")
+    offline_result(mut b, p.offline_license)
+    key_panel(mut b, p.key)
+    details_panel(mut b, f, p)
+    macs_panel(mut b, f, p)
+    b.raw("</div><div class=\"stack\">")
+    standing_panel(mut b, f, p)
+    history_panel(mut b, p.events)
+    b.raw("</div></div>")
+    page_end(move b)
+}
+
+priv fn offline_result(mut b: http.HtmlBuf, license: str) {
+    if license.is_empty() { return }
+    b.raw("<section class=\"panel fresh\" aria-labelledby=\"offline-title\"><div class=\"panel-head\"><h2 id=\"offline-title\">Offline license</h2>")
+    copy_button(mut b, "offline-license", "Copy license", true)
+    b.raw("</div><div class=\"panel-body\"><p>Send this to your customer to paste into the app. It is shown only now, so copy it before you leave this page.</p><textarea class=\"code\" id=\"offline-license\" rows=\"6\" readonly aria-labelledby=\"offline-title\">")
+    b.text(license)
+    b.raw("</textarea></div></section>")
+}
+
+priv fn key_panel(mut b: http.HtmlBuf, key: str) {
+    b.raw("<section class=\"panel\" aria-labelledby=\"key-title\"><div class=\"panel-body key-row\"><div><h2 id=\"key-title\">License key</h2><code class=\"key\" id=\"key\">")
+    b.text(key)
+    b.raw("</code><p class=\"hint\">Your customer types this into the app to activate it.</p></div>")
+    copy_button(mut b, "key", "Copy key", true)
+    b.raw("</div></section>")
+}
+
+priv fn details_panel(mut b: http.HtmlBuf, f: Frame, p: LicensePage) {
+    b.raw("<section class=\"panel\" aria-labelledby=\"details-title\"><div class=\"panel-head\"><h2 id=\"details-title\">Details</h2></div>")
+    post_form(mut b, f, address("/licenses/", p.id, ""), " class=\"panel-body form\"")
+    b.raw("<div class=\"fields\">")
+    license_fields(mut b, LicenseFields { name: p.name, email: p.email, max_devices: p.max_devices, last_day: p.last_day, check_in_days: p.check_in_days, features: p.features, note: p.note }, true)
+    b.raw("</div><div class=\"form-end\"><button class=\"button primary\">Save changes</button></div></form></section>")
+}
+
+priv fn macs_panel(mut b: http.HtmlBuf, f: Frame, p: LicensePage) {
+    b.raw("<section class=\"panel\" aria-labelledby=\"macs-title\"><div class=\"panel-head\"><h2 id=\"macs-title\">Macs</h2><p class=\"muted\">")
+    b.text("${count(p.devices.len())} of ${p.max_devices}")
+    b.raw("</p></div>")
+    if p.devices.is_empty() {
+        b.raw("<p class=\"panel-body muted\">No Mac uses this license yet. One is added when your customer types the key into the app.</p>")
+    } else {
+        table_start(mut b, "Macs that use this license", ["Mac", "Activated", "Last seen", ""])
+        for d in p.devices { mac_row(mut b, f, p.id, d) }
+        table_end(mut b)
+    }
+    offline_form(mut b, f, p.id)
+    b.raw("</section>")
+}
+
+priv fn mac_row(mut b: http.HtmlBuf, f: Frame, license_id: str, d: DeviceRow) {
+    let name = if d.label.is_empty() { "Unnamed Mac" } else { d.label }
+    row_start(mut b)
+    b.text(name)
+    if d.offline { b.raw(" <span class=\"tag\">Offline</span>") }
+    b.raw("<span class=\"sub\"><code")
+    set(mut b, "title", d.mac)
+    b.raw(">")
+    b.text(ending(d.mac, 8))
+    b.raw("</code></span>")
+    cell(mut b, "Activated")
+    b.text(d.activated)
+    cell(mut b, "Last seen")
+    if d.offline { b.raw("<span class=\"muted\">Never checks in</span>") } else { day_or(mut b, d.last_seen, "Not yet") }
+    end_cell(mut b)
+    asking_form(mut b, f, address("/licenses/", license_id, "/devices/remove"), Ask {
+        question: "Remove $name?"
+        what_happens: if d.offline { "This Mac never checks in, so the license it has keeps working. Removing it only frees its place for another Mac." } else { "Its place is free for another Mac now. The app on it can’t check in any more, and stops when the days it has left are over. Someone who has the license key can add it again, so suspend the license to keep them out." }
+        button: "Remove Mac"
+    })
+    hidden(mut b, "mac", d.mac)
+    b.raw("<button class=\"button small danger\">Remove<span class=\"sr-only\"> ")
+    b.text(name)
+    b.raw("</span></button></form>")
+}
+
+/// The last `n` bytes of a long code, cut where a character starts.
+priv fn ending(code: str, n: u64) -> str {
+    if code.len() <= n { return code.clone() }
+    "…${code[code.floor_char_boundary(code.len() - n)..]}"
+}
+
+priv fn offline_form(mut b: http.HtmlBuf, f: Frame, license_id: str) {
+    b.raw("<details class=\"more\"><summary>Add a Mac that can’t go online</summary>")
+    post_form(mut b, f, address("/licenses/", license_id, "/offline"), " class=\"form\"")
+    b.raw("<p>Your customer sends you the Mac code from the app, and you send back the license that is made here. That Mac never checks in, so suspending won’t reach it.</p><div class=\"fields\">")
+    input(mut b, Field { label: "Mac code", name: "mac", value: "", attrs: " required autocomplete=\"off\" spellcheck=\"false\"" })
+    input(mut b, Field { label: "Name of the Mac", name: "label", value: "", attrs: " autocomplete=\"off\"", hint: "So that you can tell it apart, such as Studio Mac." })
+    b.raw("</div><div class=\"form-end\"><button class=\"button\">Create offline license</button></div></form></details>")
+}
+
+priv fn standing_panel(mut b: http.HtmlBuf, f: Frame, p: LicensePage) {
+    b.raw("<section class=\"panel\" aria-labelledby=\"standing-title\"><div class=\"panel-head\"><h2 id=\"standing-title\">Status</h2>")
+    standing_mark(mut b, p.standing)
+    b.raw("</div><div class=\"panel-body\"><p>")
+    match p.standing {
+        .Active => active_until(mut b, p.last_day)
+        .EndsSoon => {
+            active_until(mut b, p.last_day)
+            b.raw(" To renew it, <a href=\"#last_day\">choose a later last day</a>.")
+        }
+        .Ended => {
+            b.raw("Its last day was ")
+            b.text(p.last_day)
+            b.raw(". To renew it, <a href=\"#last_day\">choose a later last day</a>.")
+        }
+        .Suspended => b.text("You suspended this license. ${reach(p.check_in_days)}")
+    }
+    b.raw("</p>")
+    if p.standing == .Suspended {
+        post_form(mut b, f, address("/licenses/", p.id, "/allow"), "")
+        b.raw("<button class=\"button\">Allow again</button></form><p class=\"hint\">The app works again on each Mac once it checks in. Versions of your app that you built with a trust file from while it was suspended go on refusing it. Make a new license for those.</p>")
+    } else {
+        asking_form(mut b, f, address("/licenses/", p.id, "/suspend"), Ask {
+            question: "Suspend the license of ${p.name}?"
+            what_happens: "The app stops working for this customer. ${reach(p.check_in_days)}"
+            button: "Suspend license"
+        })
+        b.raw("<button class=\"button danger\">Suspend license</button></form><p class=\"hint\">")
+        b.text("Stops the app for this customer. ${reach(p.check_in_days)}")
+        b.raw("</p>")
+    }
+    b.raw("</div></section>")
+}
+
+priv fn active_until(mut b: http.HtmlBuf, last_day: str) {
+    if last_day.is_empty() {
+        b.raw("This license never ends.")
+    } else {
+        b.raw("Its last day is ")
+        b.text(last_day)
+        b.raw(".")
+    }
+}
+
+/// When suspending reaches a Mac, and which Macs it never reaches.
+priv fn reach(check_in_days: str) -> str {
+    if check_in_days.is_empty() {
+        return "This license never checks in, so suspending doesn’t reach a Mac that already has it. It only keeps new Macs out."
+    }
+    let days = if check_in_days == "1" { "1 day" } else { "$check_in_days days" }
+    "Suspending reaches a Mac when its days without a check-in are over, about $days from now at the latest, and never reaches one with an offline license."
+}
+
+priv fn history_panel(mut b: http.HtmlBuf, rows: Vec<EventRow>) {
+    b.raw("<section class=\"panel\" aria-labelledby=\"history-title\"><div class=\"panel-head\"><h2 id=\"history-title\">History</h2></div>")
+    if rows.is_empty() {
+        b.raw("<p class=\"panel-body muted\">Nothing has happened yet.</p>")
+    } else {
+        events(mut b, rows, false)
+    }
+    b.raw("</section>")
+}

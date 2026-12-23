@@ -1,0 +1,58 @@
+/// Tokens for other programs, and logging out.
+namespace server
+
+pub fn settings_page(f: Frame, p: SettingsPage) -> http.SafeHtml {
+    let b = http.HtmlBuf.new()
+    page_start(mut b, f, "Settings")
+    b.raw("<div class=\"page-head\"><h1>Settings</h1></div><div class=\"stack\">")
+    new_token(mut b, p.new_token)
+    tokens_panel(mut b, f, p.tokens)
+    b.raw("<section class=\"panel\" aria-labelledby=\"session-title\"><div class=\"panel-head\"><h2 id=\"session-title\">Logging out</h2></div><div class=\"panel-body choices\">")
+    post_form(mut b, f, "/logout", "")
+    b.raw("<button class=\"button\">Log out</button></form>")
+    post_form(mut b, f, "/logout-everywhere", "")
+    b.raw("<button class=\"button\">Log out everywhere</button></form><p class=\"hint\">Everywhere also logs out every other browser that is logged in.</p></div></section></div><p class=\"version\">$BRAND ")
+    b.text(p.version)
+    b.raw("</p>")
+    page_end(move b)
+}
+
+priv fn new_token(mut b: http.HtmlBuf, token: str) {
+    if token.is_empty() { return }
+    b.raw("<section class=\"panel fresh\" aria-labelledby=\"new-token-title\"><div class=\"panel-body key-row\"><div><h2 id=\"new-token-title\">Your new token</h2><code class=\"value\" id=\"new-token\">")
+    b.text(token)
+    b.raw("</code><p class=\"hint\">It is shown only now, so copy it before you leave this page.</p></div>")
+    copy_button(mut b, "new-token", "Copy token", true)
+    b.raw("</div></section>")
+}
+
+priv fn tokens_panel(mut b: http.HtmlBuf, f: Frame, tokens: Vec<TokenRow>) {
+    b.raw("<section class=\"panel\" aria-labelledby=\"tokens-title\"><div class=\"panel-head\"><h2 id=\"tokens-title\">Tokens</h2></div><p class=\"panel-body\">A token lets another program, such as your store, use this server in your name. Give each program its own, so that you can remove one without stopping the others.</p>")
+    if !tokens.is_empty() {
+        table_start(mut b, "Tokens", ["Token", "Created", "Last used", ""])
+        for t in tokens { token_row(mut b, f, t) }
+        table_end(mut b)
+    }
+    post_form(mut b, f, "/tokens", " class=\"inline-form panel-body\"")
+    input(mut b, Field { label: "Name of a new token", name: "name", value: "", attrs: " required autocomplete=\"off\"", hint: "What will use it, such as Store." })
+    b.raw("<button class=\"button\">Create token</button></form></section>")
+}
+
+priv fn token_row(mut b: http.HtmlBuf, f: Frame, t: TokenRow) {
+    row_start(mut b)
+    b.text(t.name)
+    cell(mut b, "Created")
+    b.text(t.created)
+    cell(mut b, "Last used")
+    day_or(mut b, t.last_used, "Never")
+    end_cell(mut b)
+    asking_form(mut b, f, "/tokens/remove", Ask {
+        question: "Remove the token “${t.name}”?"
+        what_happens: "Whatever uses it stops working right away. This can’t be undone."
+        button: "Remove token"
+    })
+    hidden(mut b, "id", t.id)
+    b.raw("<button class=\"button small danger\">Remove<span class=\"sr-only\"> ")
+    b.text(t.name)
+    b.raw("</span></button></form>")
+}
