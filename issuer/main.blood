@@ -6,7 +6,7 @@ const USAGE: str = "usage:
   blood-license APP --no-browser           the same, but only print its address
   blood-license APP init                   make the keys for a new app, or check the ones it has
   blood-license APP export FILE NAMESPACE  write the source file that tells APP whose licenses to accept
-  blood-license lock FILE FROM TO          encrypt a program for the app that has FILE. Needs no keys"
+  blood-license lock FILE FROM TO          encrypt a program or data for the app that has FILE. Needs no keys"
 
 const BACK_UP: str = "Back that folder up and never put it in Git: without it you can't make licenses for this app again, and anyone who has it can."
 

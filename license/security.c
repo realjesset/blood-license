@@ -8,6 +8,9 @@
 #include <stdint.h>
 #include <string.h>
 
+// So that `strip` can take the names out of an app. They would show where its checks are.
+#pragma GCC visibility push(hidden)
+
 // Where the Secure Enclave's handle is kept among a key's attributes. Apple hasn't documented it.
 #define HANDLE CFSTR("toid")
 

@@ -51,6 +51,19 @@ pub fn Desk.unlock_programs(d: Desk, from: str, names: [str]) -> Option<str> nee
     .Some(move folder)
 }
 
+/// Reads a locked file into memory. Nothing readable is ever written to the disk. For what the app
+/// can't do its work without, such as tables, templates or prompts: an app whose checks were taken
+/// out still doesn't have it. `path` is that of the locked file. Needs a license that is valid now.
+pub fn Desk.unlock_data(d: Desk, path: str) -> Vec<u8> needs { Crypto, std.sys.Clock, std.sys.Fs } fails { UnlockFailed, std.sys.IoError } {
+    let state = d.check()
+    if !(state is .Valid(_)) { fail UnlockFailed { reason: state.message() } }
+    let .Some(key) = d.program_key() else { fail UnlockFailed { reason: "This Mac has no license that opens it." } }
+    let locked = std.sys.Fs.read(path)?
+    Crypto.open(key, locked) catch {
+        CryptoFailed { .. } => fail UnlockFailed { reason: "The license doesn't open this version. Ask for a new one." }
+    }
+}
+
 /// Removes what earlier runs left behind. For a locked program to call when it starts, with the
 /// folder it runs from. Only call it where a lock makes sure that no other copy is running.
 pub fn Desk.tidy_programs(d: Desk, mine: str) needs { std.sys.Fs } {

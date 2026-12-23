@@ -6,11 +6,14 @@ Licenses for Mac apps written in [Blood](https://github.com/anomalyco/blood). Th
 
 Paste this into your coding agent, in your app's folder:
 
+<!-- x-release-please-start-version -->
 ```text
-Add licenses to this app with https://github.com/realjesset/blood-license and read its skill.
+Read this skill and follow it to add licenses to this app. Ask me its questions first.
+https://github.com/realjesset/blood-license/blob/v0.1.0/skills/blood-license/SKILL.md
 ```
+<!-- x-release-please-end -->
 
-It installs what is needed, makes your keys, adds the license check and tells you what is left to do. The skill is [`skills/blood-license/SKILL.md`](skills/blood-license/SKILL.md).
+It asks how you want to sell: with or without the internet, forever or for a time, on how many Macs, and how well to protect the code. Then it installs what is needed, makes your keys, builds that into your app, and tells you what is left to do.
 
 Or do it yourself:
 

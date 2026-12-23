@@ -92,8 +92,37 @@ defer desk.remove_programs(own_folder)  // removes itself at the end
 
 All programs you unlock together share a folder that goes when the first of them calls `remove_programs`, so only let the one that outlives the others do it. Only one copy may run at a time, so take a lock file first. The program should call `desk.check()` too: a copy of it taken to another Mac then refuses to run.
 
+## 5. Lock data (optional)
+
+The strongest protection for an app that is a single program. Take something it can't do its work without, such as tables, templates, prompts or presets, out of the source and into a file, and lock that:
+
+```sh
+blood-license lock path/to/trust.blood presets.json "Your.app/Contents/Resources/presets.locked"
+```
+
+```blood
+let presets = desk.unlock_data(std.path.join(resources, "presets.locked"))?
+```
+
+It is opened in memory only, and needs a license that is valid now. Taking the checks out of the app doesn't bring the data back. Load it where it is used, not at the start, and never write it to a file or a log.
+
+Don't lock what a customer needs to open their own files after a license has ended.
+
+## 6. Leave no signs for a cracker
+
+Release builds hold the names of functions, which show where to look. Take them out before signing:
+
+```sh
+strip -x "Your.app/Contents/MacOS/your-app"
+codesign --force --sign "$IDENTITY" --options runtime "Your.app"
+```
+
+Check in more than one place, near the work that is paid for, and not only in one function that a single change could switch off. This makes cracking slower. Only locking makes something missing.
+
 ## Checklist for a release
 
 - [ ] `blood-license … export` was run for this release
+- [ ] Names were stripped, before signing
 - [ ] Programs were signed before they were locked
+- [ ] No locked file is also in the app unlocked
 - [ ] The app was started once on a Mac without a license, and once with one

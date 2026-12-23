@@ -19,6 +19,16 @@ Signatures are ECDSA with SHA-256. Encryption is ECIES with AES-GCM. All of it i
 | Editing or deleting the file with that time | It is signed, and the license is useless without it |
 | Reading or starting locked programs without a license | They are encrypted |
 
+## How hard is it to crack?
+
+| What you do | What a cracker without a license has to do |
+| --- | --- |
+| Only check the license | Change one place in the program. Not hard for someone with experience |
+| Also strip names and check near the paid work | Find and change several places |
+| Also lock programs or data | Get hold of a valid license first. What is encrypted can't be guessed or patched in |
+
+Mangling the code itself isn't part of this package. It would slow down reading, but the code would still all be there. Encryption leaves it out.
+
 ## What it can't stop
 
 No licensing can stop someone who controls the computer the app runs on. Know what is left:

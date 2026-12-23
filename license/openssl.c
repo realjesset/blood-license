@@ -11,6 +11,9 @@
 #include <stdint.h>
 #include <string.h>
 
+// So that `strip` can take the names out of an app. They would show where its checks are.
+#pragma GCC visibility push(hidden)
+
 #define PUBLIC 65
 #define PRIVATE 32
 #define TAG 16
