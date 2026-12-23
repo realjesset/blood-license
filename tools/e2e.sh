@@ -30,7 +30,7 @@ says "Licensed to Smoke" app one activate "$(echo "$key" | tr 'A-Z-' 'a-z ')"
 says "Licensed to Smoke" app one
 says "already used on another Mac" app two activate "$key"
 # Without the server it goes on working.
-says "Licensed to Smoke" env server=http://127.0.0.1:9 sh -c 'EXAMPLE_DATA="$0/one" EXAMPLE_SERVER=$server "$0/app"' "$work"
+server=http://127.0.0.1:9 says "Licensed to Smoke" app one
 server=http://127.0.0.1:9 says "can't be reached" app two activate "$key"
 unset server
 says "needs a license" app one deactivate
