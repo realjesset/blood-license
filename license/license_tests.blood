@@ -182,6 +182,8 @@ test "a note about the time never undoes a newer one or another key" {
         let code = desk.new_mac_code()?
         desk.note(Note { key: encoded(old.handle), issued: 9, seen: 9 })?
         assert desk.mac_code()? == code
+        let .Some(fresh) = desk.key() else { fail NotFound {} }
+        assert fresh.issued == 0 && fresh.seen > 100
     } }
 }
 
