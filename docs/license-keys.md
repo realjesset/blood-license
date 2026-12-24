@@ -15,7 +15,8 @@ sequenceDiagram
 
 - **Check-in days** say how long the app works without reaching the server. Suspending a license takes that long to reach every Mac, and up to a day and a half more, so that nobody is cut off by a time zone. A change of the days counts from the next check-in. Without check-in days it never has to go online again, and suspending can't reach it.
 - **Customers who can't go online** send you their Mac code, and you make a license for it on the page of their license key.
-- **Moving to another Mac** frees the place at once, but the old Mac can go on until its days are over. So that one place isn't enough for any number of Macs, a license can be activated on as many Macs as it has places, and four times more, within 30 days or the days without a check-in, whichever is longer. A Mac that comes back after it was removed counts again. Without check-in days, that is for good. You can always add one yourself on its page.
+- **Moving to another Mac** frees the place at once, but the old Mac can go on until its days are over. So that one place isn't enough for any number of Macs, a license can be activated on as many Macs as it has places, and four times more, within 30 days or the days without a check-in, whichever is longer. A Mac that comes back after it was removed doesn't count again, but can't do so without end: 20 times for each of them. Without check-in days, that is for good. You can always add one yourself on its page.
+- **Entering another key** on a Mac frees the place of the one from before.
 - **Renewing:** move the last day on the license's page. Apps fetch it by themselves in the last week.
 - **Features** are words such as `pro`. Your app asks `license.has("pro")`.
 
@@ -47,7 +48,7 @@ let state = desk.check()
 
 `desk.check()` can now also say `.CheckInDue`: the license may be fine, but the app hasn't reached the server for too long. [`online/example`](../online/example/main.blood) is a complete app.
 
-To enter a license that you made by hand, use `license.online.install(desk, text)`. It also forgets the key from before, so that the next check-in doesn't put the old license back.
+To enter a license that you made by hand, use `license.online.install(desk, text)`. The key from before is then no longer used, and the next check-in frees its place.
 
 These calls wait for the network, for up to ten seconds. Don't make them while drawing a window. They use the `curl` that comes with macOS, because Blood's own HTTPS isn't audited yet. The license itself is signed, so nobody on the way can change it.
 
