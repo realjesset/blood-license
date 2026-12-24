@@ -55,19 +55,22 @@ says "Licensed to Smoke" app two
 [ -f "$work/two/license-key" ] && [ ! -f "$work/two/license-key.next" ] || fail "the activation wasn't finished"
 # A server in trouble hasn't said no, so nothing is given up.
 mv "$work/two/license-key" "$work/two/license-key.next"; rm "$work/two/license"
-python3 - 4199 <<'PY' &
+for status in 500 429; do
+    python3 - 4199 $status <<'PY' &
 import http.server, sys
 class Broken(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
-        self.send_response(500); self.end_headers()
+        self.send_response(int(sys.argv[2])); self.end_headers()
         self.wfile.write(b'{"code": "server_error", "message": "x"}')
     def log_message(self, *a): pass
+http.server.HTTPServer.allow_reuse_address = True
 http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Broken).serve_forever()
 PY
-broken=$!
-sleep 1
-server=http://127.0.0.1:4199 says "can't be reached" app two
-kill $broken
+    broken=$!
+    sleep 1
+    server=http://127.0.0.1:4199 says "can't be reached" app two
+    kill $broken; wait $broken 2>/dev/null || true
+done
 unset server
 [ -f "$work/two/license-key.next" ] || fail "a server error lost the key"
 says "Licensed to Smoke" app two

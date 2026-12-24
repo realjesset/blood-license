@@ -279,9 +279,10 @@ pub fn deactivate(desk: license.Desk, server: Server) -> Outcome needs { license
     outcome
 }
 
-/// A server in trouble hasn't said no.
+/// Only what the license server itself says no with. A server in trouble hasn't, nor has a proxy that
+/// wants fewer requests.
 priv fn refusal(status: u64, body: str) -> Outcome {
-    if status >= 500 { return .Unreachable }
+    if ![400u64, 403, 404, 422].contains(status) { return .Unreachable }
     let no: Option<No> = try std.json.decode<No>(body)
     if move no is .Some(n) { .Refused { code: n.code.clone(), message: n.message.clone() } } else { .Unreachable }
 }
