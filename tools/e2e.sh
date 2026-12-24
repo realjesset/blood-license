@@ -132,6 +132,13 @@ says "Licensed to Second" app two
 says "Licensed to Smoke" app one activate "$key"
 says "needs a license" app one deactivate
 says "Licensed to Smoke" app two activate "$key"
+# A key file that can't be read isn't taken for a missing one.
+chmod 000 "$work/two/license-key"
+says "license-key" app two activate "$other"
+chmod 600 "$work/two/license-key"
+grep -q "$(echo "$key" | cut -c1-5)" "$work/two/license-key" || fail "an unreadable key was replaced"
+says "Licensed to" app two
+says "Licensed to Smoke" app two activate "$key"
 [ -z "$(find "$work/one" "$work/two" -name 'request*')" ] || fail "a request was left behind"
 [ "$(stat -f %Lp "$work/two/license-key")" = 600 ] || fail "others can read the license key"
 echo "e2e: ok"
