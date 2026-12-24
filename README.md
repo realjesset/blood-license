@@ -9,7 +9,7 @@ Paste this into your coding agent, in your app's folder:
 <!-- x-release-please-start-version -->
 ```text
 Read this skill and follow it to add licenses to this app. Ask me its questions first.
-https://github.com/realjesset/blood-license/blob/v0.1.0/skills/blood-license/SKILL.md
+https://github.com/realjesset/blood-license/blob/v0.2.0/skills/blood-license/SKILL.md
 ```
 <!-- x-release-please-end -->
 
@@ -19,10 +19,10 @@ Or do it yourself:
 
 <!-- x-release-please-start-version -->
 ```sh
-(f=$(mktemp) && curl -fsSL https://github.com/realjesset/blood-license/raw/v0.1.0/tools/install.sh -o "$f" && sh "$f"; rm -f "$f")
+(f=$(mktemp) && curl -fsSL https://github.com/realjesset/blood-license/raw/v0.2.0/tools/install.sh -o "$f" && sh "$f"; rm -f "$f")
 export PATH="$HOME/.local/bin:$PATH"
 blood-license "Your App" init
-blood pkg add github:realjesset/blood-license@v0.1.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi
+blood pkg add github:realjesset/blood-license@v0.2.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi
 ```
 <!-- x-release-please-end -->
 

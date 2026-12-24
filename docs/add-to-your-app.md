@@ -8,7 +8,7 @@ In your app's folder:
 
 <!-- x-release-please-start-version -->
 ```sh
-blood pkg add github:realjesset/blood-license@v0.1.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi
+blood pkg add github:realjesset/blood-license@v0.2.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi
 blood pkg lock
 ```
 <!-- x-release-please-end -->

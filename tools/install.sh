@@ -3,7 +3,7 @@
 #
 #   sh install.sh [--version X.Y.Z] [--bin DIR]
 set -eu
-version=0.1.0 # x-release-please-version
+version=0.2.0 # x-release-please-version
 bin="$HOME/.local/bin"
 while [ $# -gt 0 ]; do
     case "$1${2:+ value}" in
