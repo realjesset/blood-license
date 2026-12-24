@@ -2,7 +2,7 @@
 /// programs of a release. It holds the secret keys and is never given to anyone.
 Package {
     name: "issuer"
-    version: "0.1.0" // x-release-please-version
+    version: "0.2.0" // x-release-please-version
     entry: "issuer.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [

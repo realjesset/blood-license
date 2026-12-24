@@ -1,6 +1,6 @@
 namespace server
 
-const VERSION: str = "0.1.0" // x-release-please-version
+const VERSION: str = "0.2.0" // x-release-please-version
 const DATABASE: str = "server.db"
 /// Only the user that runs the server may open the folder.
 const PRIVATE: u32 = 448 // 0o700

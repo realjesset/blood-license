@@ -2,7 +2,7 @@
 /// program and one database file.
 Package {
     name: "server"
-    version: "0.1.0" // x-release-please-version
+    version: "0.2.0" // x-release-please-version
     entry: "server.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
