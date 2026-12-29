@@ -17,7 +17,7 @@ It is one program with one database file, and runs on Linux and macOS. It needs 
 2. On the machine:
 
    ```sh
-   git clone --branch v0.2.0 https://github.com/realjesset/blood-license.git # x-release-please-version
+   git clone --branch v0.3.0 https://github.com/realjesset/blood-license.git # x-release-please-version
    cd blood-license/deploy
    echo "DOMAIN=licenses.example.com" > .env
    docker compose up -d
@@ -37,7 +37,7 @@ You need glibc 2.36 or newer, such as Debian 12 or Ubuntu 24.04.
 
    ```sh
    sudo apt install clang curl git libssl-dev lld
-   git clone --branch v0.2.0 https://github.com/realjesset/blood-license.git # x-release-please-version
+   git clone --branch v0.3.0 https://github.com/realjesset/blood-license.git # x-release-please-version
    cd blood-license
    tools/blood.sh # installs Blood
    export PATH="$HOME/.blood/bin:$PATH"
