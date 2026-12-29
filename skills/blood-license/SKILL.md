@@ -68,7 +68,7 @@ Offline licenses are for one Mac each, so there is nothing to ask about their nu
 
 <!-- x-release-please-start-version -->
 ```sh
-(f=$(mktemp) && curl -fsSL https://github.com/realjesset/blood-license/raw/v0.2.0/tools/install.sh -o "$f" && sh "$f"; rm -f "$f")
+(f=$(mktemp) && curl -fsSL https://github.com/realjesset/blood-license/raw/v0.3.0/tools/install.sh -o "$f" && sh "$f"; rm -f "$f")
 export PATH="$HOME/.local/bin:$HOME/.blood/bin:$PATH"
 ```
 <!-- x-release-please-end -->
@@ -91,7 +91,7 @@ In the app's folder:
 
 <!-- x-release-please-start-version -->
 ```sh
-blood pkg add github:realjesset/blood-license@v0.2.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi
+blood pkg add github:realjesset/blood-license@v0.3.0 --path license --name license --caps .Clock --caps .Fs --allow-ffi
 blood pkg lock
 blood-license "APP NAME" export trust.blood NAMESPACE
 ```
@@ -164,7 +164,7 @@ Rules for both:
 
 <!-- x-release-please-start-version -->
 ```sh
-blood pkg add github:realjesset/blood-license@v0.2.0 --path online --name license.online --caps .Clock --caps .Fs --caps .Process --allow-ffi
+blood pkg add github:realjesset/blood-license@v0.3.0 --path online --name license.online --caps .Clock --caps .Fs --caps .Process --allow-ffi
 blood pkg lock
 ```
 <!-- x-release-please-end -->

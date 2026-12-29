@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/realjesset/blood-license/compare/v0.2.0...v0.3.0) (2026-12-29)
+
+
+### Features
+
+* move to Blood 0.0.26 ([#6](https://github.com/realjesset/blood-license/issues/6)) ([c4684c1](https://github.com/realjesset/blood-license/commit/c4684c1379c032b0fa08240ab9132d18fc68af9b))
+
 ## [0.2.0](https://github.com/realjesset/blood-license/compare/v0.1.0...v0.2.0) (2026-12-24)
 
 

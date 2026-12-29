@@ -25,7 +25,7 @@ sequenceDiagram
 Do [the offline steps](add-to-your-app.md) first, with the trust file from the product's page on the server. Then:
 
 ```sh
-blood pkg add github:realjesset/blood-license@v0.2.0 --path online --name license.online --caps .Clock --caps .Fs --caps .Process --allow-ffi # x-release-please-version
+blood pkg add github:realjesset/blood-license@v0.3.0 --path online --name license.online --caps .Clock --caps .Fs --caps .Process --allow-ffi # x-release-please-version
 blood pkg lock
 ```
 
