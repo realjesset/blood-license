@@ -71,11 +71,11 @@ pub fn Desk.tidy_programs(d: Desk, mine: str) needs { std.sys.Fs } {
     if !is_folder(path) { return }
     // A program is told its real path, which differs when there is a symlink on the way.
     let all = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => return }
-    let mine = std.sys.Fs.resolve(mine) catch { std.sys.IoError { .. } => return }
+    let own = std.sys.Fs.resolve(mine) catch { std.sys.IoError { .. } => return }
     let found = std.sys.Fs.list(all) catch { std.sys.IoError { .. } => return }
     for e in found {
         let folder = std.path.join(all, e.name)
-        if folder != mine && e.name.starts_with(RUN) { let _ = try std.sys.Fs.remove_tree(folder) }
+        if folder != own && e.name.starts_with(RUN) { let _ = try std.sys.Fs.remove_tree(folder) }
     }
 }
 

@@ -231,6 +231,7 @@ pub struct Activation {
 }
 
 /// Who wants a license for a Mac.
+@derive(Copy)
 enum By { Customer, App, Seller }
 
 /// Makes the license for a Mac that has the key. The same Mac can ask as often as it likes.
@@ -324,7 +325,7 @@ fn take_place(r: Record, mac: str, label: str, by: By, now: i64) needs { sql.Db 
 
 pub fn features_of(r: Record) -> Vec<str> { [f.trim() for f in r.features.split(",") if !f.trim().is_empty()] }
 
-pub fn standing_of(r: Record, now: i64) -> Standing {
+pub fn standing_of(r: Record, now: i64) -> server.ui.Standing {
     if r.suspended { return .Suspended }
     let .Some(day) = r.last_day else { return .Active }
     if license.is_over(day, now) { .Ended } else if day - now / DAY < ENDS_SOON { .EndsSoon } else { .Active }
@@ -354,7 +355,7 @@ priv fn whole(text: str, low: i64, high: i64) -> Option<i64> {
 
 pub struct Found { pub rows: Vec<Record>, pub total: u64 }
 
-pub fn find(query: str, product_id: str, standing: Option<Standing>, page: u64) -> Found needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn find(query: str, product_id: str, standing: Option<server.ui.Standing>, page: u64) -> Found needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let f = filter(query, product_id, standing, now_s())
     let total = sql"SELECT count(*) FROM licenses $f".scalar<i64>()?
     let skip = (std.num.max(page, 1) - 1) * PAGE
@@ -362,7 +363,7 @@ pub fn find(query: str, product_id: str, standing: Option<Standing>, page: u64) 
     Found { rows: move rows, total: total.to_u64() }
 }
 
-fn filter(query: str, product_id: str, standing: Option<Standing>, now: i64) -> sql.Query {
+fn filter(query: str, product_id: str, standing: Option<server.ui.Standing>, now: i64) -> sql.Query {
     // The last day that is over, and the last one that isn't soon.
     let over = (now - DAY - DAY / 2) / DAY
     let soon = now / DAY + ENDS_SOON
@@ -384,7 +385,7 @@ fn filter(query: str, product_id: str, standing: Option<Standing>, now: i64) -> 
 }
 
 /// How many of these licenses there are.
-pub fn count_standing(standing: Standing) -> u64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+pub fn count_standing(standing: server.ui.Standing) -> u64 needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     let f = filter("", "", .Some(standing), now_s())
     sql"SELECT count(*) FROM licenses $f".scalar<i64>()?.to_u64()
 }

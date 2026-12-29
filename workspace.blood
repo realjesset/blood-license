@@ -1,9 +1,10 @@
 Workspace {
-    members: ["license", "issuer", "online", "online/example", "example", "server", "tools/preview"]
+    members: ["license", "issuer", "online", "online/example", "example", "server", "server/ui", "tools/preview"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }
         Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
         Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
     ]
+    toolchain: "0.0.26"
 }

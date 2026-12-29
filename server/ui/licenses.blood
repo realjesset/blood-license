@@ -1,64 +1,57 @@
 /// The list of licenses and the form for a new one.
-namespace server
+namespace server.ui
 
-pub fn licenses_page(f: Frame, p: LicensesPage) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
-    page_start(mut b, f, "Licenses")
+pub fn licenses_page(f: Frame, p: LicensesPage) -> html.Html {
     let searching = !p.query.is_empty() || !p.product.is_empty() || p.standing.is_some()
-    if p.products.is_empty() {
-        b.raw("<div class=\"page-head\"><h1>Licenses</h1></div>")
-        first_product(mut b)
-    } else if p.total == 0 && !searching {
-        b.raw("<div class=\"page-head\"><h1>Licenses</h1></div>")
-        empty(mut b, Empty { title: "No licenses yet", words: "Create one when a customer buys your app. You get a key to send them, and they type it into the app.", href: "/licenses/new", action: "New license" })
-    } else {
-        b.raw("<div class=\"page-head\"><div><h1>Licenses</h1>")
-        numbers(mut b, p)
-        b.raw("</div><a class=\"button primary\" href=\"/licenses/new\">New license</a></div>")
-        filters(mut b, p)
-        found(mut b, p.total, searching)
-        if p.rows.is_empty() {
-            empty(mut b, Empty { title: "Nothing found", words: "No license matches this search. Check the spelling, or look in all products and any status." })
-        } else {
-            license_table(mut b, p.rows)
+    if p.products.is_empty() || (p.total == 0 && !searching) {
+        let next = if p.products.is_empty() { first_product() } else {
+            empty(Empty { title: "No licenses yet", words: "Create one when a customer buys your app. You get a key to send them, and they type it into the app.", href: "/licenses/new", action: "New license" })
         }
-        pager(mut b, search_address(p), p.page, p.pages)
+        return page(f, "Licenses", html"<div class=\"page-head\"><h1>Licenses</h1></div>$next")
     }
-    page_end(move b)
+    let list = if p.rows.is_empty() {
+        empty(Empty { title: "Nothing found", words: "No license matches this search. Check the spelling, or look in all products and any status." })
+    } else {
+        table("Licenses", ["Customer", "Product", "Status", "Macs", "Last day"], [license_row(r) for r in p.rows])
+    }
+    let found = plural(p.total, "license", "licenses")
+    page(f, "Licenses", html"""
+        <div class="page-head"><div><h1>Licenses</h1>${numbers(p)}</div><a class="button primary" href="/licenses/new">New license</a></div>
+        ${filters(p)}
+        <p class="found">${if searching { html"$found found. <a href=\"/licenses\">Show all</a>" } else { html"$found" }}</p>
+        $list
+        ${pager(search_address(p), p.page, p.pages)}
+        """)
 }
 
 /// Licenses belong to a product, so without one the way starts there.
-priv fn first_product(mut b: http.HtmlBuf) {
-    empty(mut b, Empty { title: "Start with a product", words: "A product is an app you sell, and every license belongs to one. Create your first product, and then you can create licenses for it.", href: "/products/new", action: "New product" })
+priv fn first_product() -> html.Html {
+    empty(Empty { title: "Start with a product", words: "A product is an app you sell, and every license belongs to one. Create your first product, and then you can create licenses for it.", href: "/products/new", action: "New product" })
 }
 
-priv fn numbers(mut b: http.HtmlBuf, p: LicensesPage) {
-    b.raw("<ul class=\"numbers\"><li><a href=\"/licenses?standing=active\"><b>${count(p.active)}</b> active</a></li><li><a href=\"/licenses?standing=ends_soon\"><b>${count(p.ends_soon)}</b> ending soon</a></li><li><b>${count(p.devices)}</b> ${if p.devices == 1 { "Mac" } else { "Macs" }} activated</li></ul>")
+priv fn numbers(p: LicensesPage) -> html.Html {
+    html"""
+        <ul class="numbers"><li><a href="/licenses?standing=active"><b>${count(p.active)}</b> active</a></li>
+        <li><a href="/licenses?standing=ends_soon"><b>${count(p.ends_soon)}</b> ending soon</a></li>
+        <li><b>${count(p.devices)}</b> ${if p.devices == 1 { "Mac" } else { "Macs" }} activated</li></ul>
+        """
 }
 
-priv fn filters(mut b: http.HtmlBuf, p: LicensesPage) {
-    b.raw("<form class=\"filters\" method=\"get\" action=\"/licenses\" role=\"search\" data-autosubmit><label class=\"sr-only\" for=\"q\">Search licenses</label><input type=\"search\" id=\"q\" name=\"q\" placeholder=\"Search name, e-mail or key\" autocomplete=\"off\" spellcheck=\"false\"")
-    set(mut b, "value", p.query)
-    b.raw(">")
-    if p.products.len() > 1 {
-        b.raw("<label class=\"sr-only\" for=\"product\">Product</label><span class=\"select\"><select id=\"product\" name=\"product\"><option value=\"\">All products</option>")
-        for c in p.products { option(mut b, c.id, c.name, c.id == p.product) }
-        b.raw("</select></span>")
-    }
-    b.raw("<label class=\"sr-only\" for=\"standing\">Status</label><span class=\"select\"><select id=\"standing\" name=\"standing\"><option value=\"\">Any status</option>")
+priv fn choices(products: Vec<ProductChoice>) -> Vec<(str, str)> { [(c.id.clone(), c.name.clone()) for c in products] }
+
+priv fn filters(p: LicensesPage) -> html.Html {
+    let product = if p.products.len() > 1 {
+        html"<label class=\"sr-only\" for=\"product\">Product</label><span class=\"select\">${select("product", false, "All products", choices(p.products), p.product)}</span>"
+    } else { html"" }
     let all: [Standing; 4] = [.Active, .EndsSoon, .Ended, .Suspended]
-    for s in all { option(mut b, standing_key(s), standing_word(s), p.standing == .Some(s)) }
-    b.raw("</select></span><button class=\"button\">Search</button></form>")
-}
-
-priv fn found(mut b: http.HtmlBuf, total: u64, searching: bool) {
-    b.raw("<p class=\"found\">")
-    if searching {
-        b.raw("${plural(total, "license", "licenses")} found. <a href=\"/licenses\">Show all</a>")
-    } else {
-        b.raw(plural(total, "license", "licenses"))
-    }
-    b.raw("</p>")
+    let standings = [(standing_key(s), standing_word(s)) for s in all]
+    let standing = select("standing", false, "Any status", standings, if p.standing is .Some(s) { standing_key(s) } else { "" })
+    html"""
+        <form class="filters" method="get" action="/licenses" role="search" data-autosubmit><label class="sr-only" for="q">Search licenses</label><input type="search" id="q" name="q" placeholder="Search name, e-mail or key" autocomplete="off" spellcheck="false" value="${p.query}">
+        $product
+        <label class="sr-only" for="standing">Status</label><span class="select">$standing</span>
+        <button class="button">Search</button></form>
+        """
 }
 
 /// The address of this search, up to the page number.
@@ -70,42 +63,26 @@ priv fn search_address(p: LicensesPage) -> str {
     out
 }
 
-priv fn license_table(mut b: http.HtmlBuf, rows: Vec<LicenseRow>) {
-    table_start(mut b, "Licenses", ["Customer", "Product", "Status", "Macs", "Last day"])
-    for r in rows {
-        row_start(mut b)
-        link(mut b, address("/licenses/", r.id, ""), r.name)
-        b.raw("<span class=\"sub\">")
-        b.text(r.email)
-        b.raw("</span><td role=\"cell\">")
-        b.text(r.product)
-        end_cell(mut b)
-        standing_mark(mut b, r.standing)
-        cell(mut b, "Macs")
-        b.raw("${count(r.devices)} of ${count(r.max_devices)}")
-        cell(mut b, "Last day")
-        day_or(mut b, r.last_day, "Never ends")
-    }
-    table_end(mut b)
+priv fn license_row(r: LicenseRow) -> html.Html {
+    row(html"${link(address("/licenses/", r.id, ""), r.name)}<span class=\"sub\">${r.email}</span>", [
+        html"<td role=\"cell\">${r.product}</td>"
+        end_cell(standing_mark(r.standing))
+        cell("Macs", "${count(r.devices)} of ${count(r.max_devices)}")
+        cell("Last day", day_or(r.last_day, "Never ends"))
+    ])
 }
 
-pub fn new_license_page(f: Frame, p: NewLicensePage) -> http.SafeHtml {
-    let b = http.HtmlBuf.new()
-    page_start(mut b, f, "New license")
-    heading_start(mut b, "/licenses", "Licenses", "New license")
-    b.raw(HEADING_END)
-    if p.products.is_empty() {
-        first_product(mut b)
-        return page_end(move b)
-    }
-    post_form(mut b, f, "/licenses", " class=\"panel form\"")
-    b.raw("<div class=\"fields\"><div class=\"field wide\"><label for=\"product\">Product</label><span class=\"select\"><select id=\"product\" name=\"product\" required>")
-    if p.products.len() > 1 { option(mut b, "", "Choose a product", p.product.is_empty()) }
-    for c in p.products { option(mut b, c.id, c.name, c.id == p.product) }
-    b.raw("</select></span></div>")
-    license_fields(mut b, LicenseFields { name: p.name, email: p.email, max_devices: p.max_devices, last_day: p.last_day, check_in_days: p.check_in_days, features: p.features, note: p.note }, false)
-    b.raw("</div><div class=\"form-end\"><button class=\"button primary\">Create license</button><a class=\"button quiet\" href=\"/licenses\">Cancel</a></div></form>")
-    page_end(move b)
+pub fn new_license_page(f: Frame, p: NewLicensePage) -> html.Html {
+    let head = heading("/licenses", "Licenses", "New license", html"")
+    if p.products.is_empty() { return page(f, "New license", html"$head${first_product()}") }
+    let product = select("product", true, if p.products.len() > 1 { "Choose a product" } else { "" }, choices(p.products), p.product)
+    let form = post_form(f, "/licenses", "panel form", html"""
+        <div class="fields"><div class="field wide"><label for="product">Product</label><span class="select">$product</span></div>
+        ${license_fields(LicenseFields { name: p.name, email: p.email, max_devices: p.max_devices, last_day: p.last_day, check_in_days: p.check_in_days, features: p.features, note: p.note }, false)}
+        </div>
+        <div class="form-end"><button class="button primary">Create license</button><a class="button quiet" href="/licenses">Cancel</a></div>
+        """)
+    page(f, "New license", html"$head$form")
 }
 
 /// What a new license and a change to one both ask for.
@@ -120,15 +97,17 @@ priv struct LicenseFields {
 }
 
 /// `renewing` says how to renew, for a license that is there already.
-priv fn license_fields(mut b: http.HtmlBuf, v: LicenseFields, renewing: bool) {
-    input(mut b, Field { label: "Name", name: "name", value: v.name, attrs: " required autocomplete=\"off\"" })
-    input(mut b, Field { label: "E-mail", name: "email", value: v.email, attrs: " type=\"email\" autocomplete=\"off\" spellcheck=\"false\"" })
-    b.raw("<div class=\"field\"><label for=\"last_day\">Last day</label><div class=\"with-button\"><input id=\"last_day\" name=\"last_day\" type=\"date\"")
-    set(mut b, "value", v.last_day)
-    b.raw(" aria-describedby=\"last_day-hint\"><button type=\"button\" class=\"button\" data-add-year=\"last_day\" hidden>Add a year</button></div>")
-    hint_line(mut b, "last_day", if renewing { "To renew, choose a later day. Leave empty for a license that never ends." } else { "Leave empty for a license that never ends." })
-    input(mut b, Field { label: "Macs", name: "max_devices", value: v.max_devices, attrs: " type=\"number\" min=\"1\" inputmode=\"numeric\"", hint: "How many Macs the key can be used on." })
-    input(mut b, Field { label: "Check-in days", name: "check_in_days", value: v.check_in_days, attrs: " type=\"number\" min=\"1\" inputmode=\"numeric\"", shape: " wide short", hint: "How many days the app works without reaching this server. Leave empty and it never has to, but then suspending can’t reach a Mac that already has the license." })
-    input(mut b, Field { label: "Features", name: "features", value: v.features, attrs: " autocomplete=\"off\" spellcheck=\"false\"", shape: " wide", hint: "Separated by commas, such as pro, export. Your app decides what they mean." })
-    textarea(mut b, Field { label: "Note", name: "note", value: v.note, hint: "For your own records, such as an order number." })
+priv fn license_fields(v: LicenseFields, renewing: bool) -> html.Html {
+    let day_hint = if renewing { "To renew, choose a later day. Leave empty for a license that never ends." } else { "Leave empty for a license that never ends." }
+    let number = html.Attrs.new().set("type", "number").set("min", "1").set("inputmode", "numeric")
+    let code = html.Attrs.new().set("autocomplete", "off").set("spellcheck", "false")
+    html"""
+        ${input(Field { label: "Name", name: "name", attrs: html.Attrs.new().flag("required").set("autocomplete", "off") }, v.name)}
+        ${input(Field { label: "E-mail", name: "email", attrs: html.Attrs.new().set("type", "email").merge(code) }, v.email)}
+        <div class="field"><label for="last_day">Last day</label><div class="with-button"><input id="last_day" name="last_day" type="date" value="${v.last_day.to_owned()}"${described_by("last_day", day_hint)}><button type="button" class="button" data-add-year="last_day" hidden>Add a year</button></div>${hint_line("last_day", day_hint)}</div>
+        ${input(Field { label: "Macs", name: "max_devices", attrs: number.clone(), hint: "How many Macs the key can be used on." }, v.max_devices)}
+        ${input(Field { label: "Check-in days", name: "check_in_days", attrs: number, shape: " wide short", hint: "How many days the app works without reaching this server. Leave empty and it never has to, but then suspending can’t reach a Mac that already has the license." }, v.check_in_days)}
+        ${input(Field { label: "Features", name: "features", attrs: code, shape: " wide", hint: "Separated by commas, such as pro, export. Your app decides what they mean." }, v.features)}
+        ${textarea(Field { label: "Note", name: "note", hint: "For your own records, such as an order number." }, v.note)}
+        """
 }

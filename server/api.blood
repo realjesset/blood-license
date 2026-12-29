@@ -3,7 +3,7 @@
 namespace server
 
 @derive(std.Json) struct Activated { license: str }
-@derive(std.Json) struct Done { ok: bool = true }
+@derive(Copy, std.Json) struct Done { ok: bool = true }
 
 @derive(std.Json)
 struct LicenseJson {

@@ -16,6 +16,8 @@ Find out what you can, so that you only ask what you can't know:
 - Whether it has a window or is a command-line app, whether it starts programs of its own, and which files or tables it can't do its work without.
 - Whether a `trust.blood`, a `license` dependency or a license server is there already. Then this is a change, not a new setup. Keep what works.
 
+- Which version of Blood it uses: `toolchain` in `workspace.blood` or `package.blood`, or else `blood --version`. This package needs 0.0.26 or newer. With an older one, ask the user before you upgrade the app, and follow `blood guide upgrading`.
+
 **Stop and say so if the app isn't written in Blood, or isn't for macOS on Apple Silicon.** Nothing else is supported yet. Don't write a replacement of your own.
 
 ## 2. Ask

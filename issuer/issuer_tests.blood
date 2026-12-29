@@ -44,7 +44,7 @@ test "a license made here opens the programs locked here, on that Mac only" {
         assert before.contains("namespace app\n")
         assert Office.open(office.dir, "Test")?.trust_file("app")? == before
         std.sys.Fs.remove(office.path(KEYS_FILE))?
-        assert (try { Office.open(office.dir, "Test")?; false } catch { Refused { .. } => true, license.CryptoFailed { .. } | std.sys.IoError { .. } => false })
+        assert (try { Office.open(office.dir, "Test")?; false } catch { Refused { .. } => true, std.sys.IoError { .. } => false })
     } }
 }
 
@@ -124,7 +124,7 @@ test "a release can't be built with the wrong keys, or without any" {
 }
 
 priv fn opens(dir: str) -> bool needs { license.Crypto, std.sys.Fs } {
-    try { Office.open(dir, "Test")?; true } catch { Refused { .. } | license.CryptoFailed { .. } | std.sys.IoError { .. } => false }
+    try { Office.open(dir, "Test")?; true } catch { Refused { .. } | std.sys.IoError { .. } => false }
 }
 
 test "the page needs its token and its own address, and shows names as text" {

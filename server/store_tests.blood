@@ -17,7 +17,7 @@ priv fn ask(r: Record, m: str) -> Activation { Activation { product: r.product.c
 
 priv fn in_days(n: i64) -> str { license.day_text(NOW / DAY + n) }
 
-priv fn hit(q: str, s: Option<Standing>) -> Vec<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } { [r.id.clone() for r in find(q, "", s, 1)?.rows] }
+priv fn hit(q: str, s: Option<server.ui.Standing>) -> Vec<str> needs { sql.Db, std.sys.Clock } fails { sql.Error } { [r.id.clone() for r in find(q, "", s, 1)?.rows] }
 
 /// Why it was refused, or empty.
 priv fn code(a: Activation) -> str needs { license.Crypto, sql.Db, std.sys.Clock } {
@@ -221,7 +221,7 @@ test "licenses are found by what is known about them" {
         assert hit("A@EXAMPLE", .None)? == [a.clone()]
         assert hit(shown_key(record(c)?.key), .None)? == [c.clone()]
         assert hit("' OR 1=1 --", .None)?.is_empty()
-        for s in [(Standing.Active, a), (.EndsSoon, b), (.Ended, c), (.Suspended, d)] {
+        for s in [(server.ui.Standing.Active, a), (.EndsSoon, b), (.Ended, c), (.Suspended, d)] {
             assert hit("", .Some(s.0))? == [s.1.clone()] && count_standing(s.0)? == 1
             assert standing_of(record(s.1)?, NOW) == s.0
         }

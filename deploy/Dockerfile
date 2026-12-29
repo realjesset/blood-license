@@ -2,10 +2,12 @@
 #   docker build -f deploy/Dockerfile -t blood-license-server .
 FROM debian:trixie AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git libssl-dev lld
-ADD https://raw.githubusercontent.com/anomalyco/blood/v0.0.20/tools/install/install.sh /tmp/install.sh
-RUN sh /tmp/install.sh --version 0.0.20
 ENV PATH="/root/.blood/bin:${PATH}" BLOOD_CPU=generic
 WORKDIR /src
+# On their own, so that only a new version of Blood downloads it again.
+COPY workspace.blood ./
+COPY tools/blood.sh tools/
+RUN tools/blood.sh
 COPY . .
 RUN blood pkg fetch && blood build server.main -o /blood-license-server
 

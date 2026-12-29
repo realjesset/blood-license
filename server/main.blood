@@ -105,7 +105,7 @@ fn import_product(name: str, folder: str) -> str needs { license.Crypto, sql.Db,
 
 fn read_import<T: std.Json>(path: str) -> T needs { std.sys.Fs } fails { Denied, std.sys.IoError } {
     try { std.json.decode<T>(std.sys.Fs.read_text(path)?)? } catch {
-        std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+        std.sys.IoError { kind, path: at } => fail std.sys.io(kind, at)
         std.Malformed { .. } | std.json.Bad { .. } => fail denied(500, "bad_import", "$path is damaged. Use your backup.")
     }
 }
@@ -120,7 +120,7 @@ fn work(signing: Vec<u8>, content: Vec<u8>) -> bool needs { license.Crypto } {
     } catch { license.CryptoFailed { .. } => false }
 }
 
-fn serve() needs { license.Crypto, sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio } fails { Denied, license.CryptoFailed, sql.Error, std.sys.IoError } {
+fn serve() needs { license.Crypto, sql.Db, sql.sqlite.Sqlite, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio } fails { Denied, sql.Error, std.sys.IoError } {
     let listen = std.sys.Env.var_non_empty("BLOOD_LICENSE_LISTEN") ?? "127.0.0.1:4180"
     let .Some((ip, port)) = read_listen(listen) else { fail denied(500, "bad_listen", "BLOOD_LICENSE_LISTEN has to look like 127.0.0.1:4180, not $listen.") }
     let address = std.sys.Env.var_non_empty("BLOOD_LICENSE_ADDRESS") ?? "http://$listen"
