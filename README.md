@@ -26,11 +26,16 @@ blood pkg add github:realjesset/blood-license@v0.2.0 --path license --name licen
 ```
 <!-- x-release-please-end -->
 
-and go on with [Add it to your app](docs/add-to-your-app.md). You need a Mac with Apple Silicon, Apple's command line tools and Blood 0.0.20.
+and go on with [Add it to your app](docs/add-to-your-app.md). You need a Mac with Apple Silicon, Apple's command line tools and [Blood](https://github.com/anomalyco/blood#get-started) 0.0.26 or newer.
 
 ## How it works
 
-There is no server to run. Your customer sends you a code, you send back a license.
+Choose one, or offer both:
+
+- **Offline:** there is no server to run. Your customer sends you a code, and you send back a license.
+- **License keys:** your customer types a key, and the app gets its license by itself. You host [a small server](docs/host-the-server.md), and can suspend a license or allow it on several Macs.
+
+This is the offline way. [License keys](docs/license-keys.md) shows the other one.
 
 ```mermaid
 sequenceDiagram
@@ -45,13 +50,17 @@ sequenceDiagram
 | --- | --- |
 | [`license/`](license) | The package your app uses |
 | [`issuer/`](issuer) | Your own tool: a web page for making licenses, and the command that locks programs |
-| [`example/`](example) | The smallest app that needs a license |
+| [`online/`](online) | For apps whose customers type a key |
+| [`server/`](server) | The license server: a web page, an API and activation |
+| [`example/`](example), [`online/example/`](online/example) | The smallest apps that need a license, without and with keys |
 | [`skills/`](skills) | What your coding agent reads |
 
 ## Read on
 
 - [Add it to your app](docs/add-to-your-app.md)
 - [Make, renew and revoke licenses](docs/make-licenses.md)
+- [License keys and the API](docs/license-keys.md)
+- [Host the license server](docs/host-the-server.md)
 - [What it protects against, and what it can't](docs/security.md)
 - [Work on this package](docs/develop.md)
 

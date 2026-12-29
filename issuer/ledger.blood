@@ -37,7 +37,7 @@ pub struct Office {
 
 /// Opens the office of an app that already has one, and makes sure that everything in it works.
 /// Never makes keys: a release built with new ones would refuse every license there is.
-pub fn Office.open(dir: str, product: str) -> Office needs { license.Crypto, std.sys.Fs } fails { Refused, license.CryptoFailed, std.sys.IoError } {
+pub fn Office.open(dir: str, product: str) -> Office needs { license.Crypto, std.sys.Fs } fails { Refused, std.sys.IoError } {
     let o = Office { dir: dir.clone(), product: product.clone() }
     if !std.sys.Fs.exists(o.path(KEYS_FILE))? {
         fail Refused { why: "There are no keys for $product in $dir. If it is a new app, run: blood-license '$product' init. If not, put them back from your backup." }
@@ -176,7 +176,7 @@ pub fn Office.export(o: Office, path: str, namespace_name: str) needs { std.sys.
     let text = o.trust_file(namespace_name)?
     if std.sys.Fs.exists(path)? {
         let old = std.sys.Fs.read_text(path) catch {
-            std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+            std.sys.IoError { kind, path: at } => fail std.sys.io(kind, at)
             std.Malformed { .. } => fail Refused { why: "$path isn't a file that the issuer wrote." }
         }
         let was = key_line(old)

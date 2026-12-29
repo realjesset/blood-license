@@ -1,6 +1,5 @@
-/// What each page shows. The pages are plain functions from these to HTML and never read the
-/// database, so that they can be drawn and tested with made-up data.
-namespace server
+/// What each page shows.
+namespace server.ui
 
 /// Around every page that needs a login.
 pub struct Frame {

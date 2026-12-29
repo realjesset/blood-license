@@ -37,10 +37,10 @@ You need glibc 2.36 or newer, such as Debian 12 or Ubuntu 24.04.
 
    ```sh
    sudo apt install clang curl git libssl-dev lld
-   curl -fsSLO https://github.com/anomalyco/blood/raw/v0.0.20/tools/install/install.sh && sh install.sh --version 0.0.20
-   export PATH="$HOME/.blood/bin:$PATH"
    git clone --branch v0.2.0 https://github.com/realjesset/blood-license.git # x-release-please-version
    cd blood-license
+   tools/blood.sh # installs Blood
+   export PATH="$HOME/.blood/bin:$PATH"
    blood pkg fetch && blood build server.main -o build/blood-license-server
    ```
 
@@ -81,8 +81,10 @@ When the platform updates it, the old one has to stop before the new one starts.
 
 ## On your own Mac
 
+In a copy of this repository:
+
 ```sh
-brew install openssl
+tools/blood.sh # installs Blood, if you don't have this version
 blood build server.main -o build/blood-license-server
 mkdir -m 700 /tmp/licenses
 export BLOOD_LICENSE_DATA=/tmp/licenses

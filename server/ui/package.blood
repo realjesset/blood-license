@@ -1,0 +1,7 @@
+/// The pages of the license server: plain functions from what they show to HTML. With no capabilities
+/// they can't reach the database, so they can be drawn and tested with made-up data.
+Package {
+    name: "server.ui"
+    caps: []
+    deps: [Dep { name: "html", source: .Blood, caps: [] }]
+}

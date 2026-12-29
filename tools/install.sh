@@ -19,6 +19,10 @@ PATH="$HOME/.blood/bin:$PATH"
 command -v blood >/dev/null || die "install Blood first: https://github.com/anomalyco/blood#get-started"
 xcode-select -p >/dev/null 2>&1 || die "install Apple's command line tools first: xcode-select --install"
 
+# It is built with the version of Blood that it was tested with. Blood downloads that one if it isn't
+# here yet, beside the one you use.
+export BLOOD_TOOLCHAIN_AUTO=1
+unset BLOOD_TOOLCHAIN
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 git -c advice.detachedHead=false clone --quiet --depth 1 --branch "v$version" https://github.com/realjesset/blood-license.git "$work/src" || die "there is no version $version."
