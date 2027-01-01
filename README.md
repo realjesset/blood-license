@@ -1,3 +1,5 @@
+<img src="docs/icon.png" alt="" height="180">
+
 # Blood License
 
 Licenses for Mac apps written in [Blood](https://github.com/anomalyco/blood). They work without the internet, end on the day you choose, and only fit the Mac they were made for. Parts of your app can ship encrypted, so that nothing but a license opens them.
